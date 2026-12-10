@@ -1,2 +1,105 @@
 # tableturn
 Repo for tracking the development of project tableturn
+
+# Projektplan: Erstellen einer Softwarelösung zum reduzieren ungenutzter Tische in der Gastronomie
+
+Marius Schmidt, Calvin Schwob \- Stand 10\. Dez. 2026
+
+# 1\. Projektübersicht
+
+## Problem
+
+In der Gastronomiebranche besteht das Problem der unbesetzten Tische. Im normalen Betrieb kann nicht gewährleistet werden, dass alle Tische zu allen Zeiten ausgelastet sind, was zu einem Umsatzverlust der Unternehmen führt.
+
+## Lösung
+
+Wir erstellen eine Softwarelösung, welche diese Tische mit Hilfe verschiedener Marketingtools befüllt, um diesen Umsatzverlust größtmöglich zu reduzieren. Dabei sind folgende Marketingtools als Ideen aufgekommen:
+
+- Ein Buchungstool auf der Webseite der betreffenden Unternehmen, welche es den Kunden ermöglicht, bequem Tische zu reservieren und die aktuelle Auslastung zu sehen. Als nächste Version ist auch das Bestellen in einer digitalen Karte des Unternehmens geplant.  
+- Senden von E-Mails über Automatisierungen, die Kunden direkt in ihren Postfächern abholt. Diese können zu festen Zeiten (z.B. 11:30 um die Mittagspause abzupassen) gesendet werden. Als weiter Version ist das erstellen dieser Zeiten direkt durch die Unternehmen in einem Onlineportal möglich.  
+- Push-Benachritigungen durch eine App auf dem Handy, die den Kunden die Reservierung und Bestellung in einer App ermöglicht sowie ihnen alle Partnerrestaurants in der Nähe anzeigt. Dies ist aber noch in ferner Zukunft.
+
+# 2\. MVP-Umfang
+
+## Im Umfang des MVP-Produkts {#im-umfang-des-mvp-produkts}
+
+- Buchung-Plugin per I-Frame direkt auf der Webseite der betroffenen Firmen. Hier können Kunden die Auslastung einsehen sowie Buchungen vornehmen.
+
+## Nicht im Umfang des MVP-Produktes
+
+- Das versenden der E-Mails via Automatisierungen im Online-Portal  
+- Eine App und die damit verbundenen Push-Benachritigungen  
+- Erstellung von Grundrissen durch Unternehmen direkt, damit verschiedene Tische auf verschiedenen Geschossen getrackt werden können  
+- Das anbieten personalisierter digitaler Karten im Buchungs-Plugin zur Bestellung von Gerichten auf spezielle Uhrzeiten  
+- Personalisierung (Firmen-Identität) direkt durch die Firmen in einem Online-Portal  
+- Automatisches Tracking der Tische mit hilfe einer Kamera-Lösung, welches Tische als besetzt oder nicht besetzt markieren kann, um den administrativen Aufwand für die Unternehmen während des Betriebes zu minimieren  
+- Einbindung der Unternehmen in unsere eigene Datenbank, um hier zu buchen (ähnlich wie Google Maps)  
+- Einbindung unserer Buchung-Platform in Google Maps sowie Apple Karten
+
+# Versionen
+
+Die Erstellung wird in verschiedene Versionen gegliedert, um eine Roadmap für die Entwicklung zu erstellen, nach welcher wir vorgehen können. Angefangen mit dem MVP-Produkt, welches als Basis für zukünftige Erweiterungen dient, kann damit die Benutzerfreundlichkeit sowie der Wert für unsere Kunden gesteigert werden.
+
+## Version 1.0 \- MVP
+
+Hierbei wird das grundlegende Produkt erstellt, welches als Basis für alle weiteren Entwicklungen dient sowie für die Akquise der Kunden. Die Bestandteile sind im Absatz “[Im Umfang des MVP-Produkts](#im-umfang-des-mvp-produkts)” beschrieben.
+
+## Version 2.0 \- Customizing und Management über Onlineportal für Kunden
+
+Hierbei wird eine Online-Plattform erstellt, welche es den Kunden ermöglicht, ihre Softwarelösung zu managen. Umfang dieser Version:
+
+- Erstellung von Grundrissen durch Unternehmen direkt, damit verschiedene Tische auf verschiedenen Geschossen getrackt werden können  
+- Personalisierung des Buchungs-Plugins  
+- Einbindung von Metriken, um effizienz für Kunden sichtbar zu machen
+
+## Version 3.0 \- Verbesserte Buchungserfahrung für Endkunden
+
+Hierbei wird die Buchungserfahrung für Kunden durch das Bestellen von Gerichten zu Wunschzeiten auf digitalen Karten verbessert.
+
+- Erstellung sowie management personalisierter digitaler Karten durch Kunden  
+- Bestellen von Tischen sowie Gerichten zu bestimmten Zeiten
+
+## Version 4.0 \- Erweitertes Marketing für Kunden
+
+Hierbei werden erweiterte Marketingmöglichkeiten für Kunden integriert, welcher die Funktionalität unseres Produkts über die MVP-Funktionalitäten hebt. Dazu zählen z.B.:
+
+- Automatisiertes Versenden von E-Mails zu festgelegten Zeiten an Endkunden im Kundenstamm des Kunden  
+- Verwendung des Buchungs-Plugin direkt über die Buchungs-Buttons in Google Maps und Apple Karten
+
+## Version 5.0 \- Integration des sozialen Aspektes
+
+Hierbei werden Funktionalitäten eines sozialen Netzwerkes in die Buchung eingebracht. Damit können Buchungen von Tischen für mehrere Accounts freigegeben werden (Gruppenbuchungen) sowie Bestellungen geteilt werden.
+
+- Account-System zum Managen der Bestellungen durch Endkunden  
+- Teilen von Buchungen über Accounts hinweg (Gruppenbuchungen)
+
+## Version 6.0 \- Einführung einer App
+
+Hierbei sollten alle vorher implementierten Funktionen in einer Smartphone-App verfügbar sein. Dabei werden neue Funktionen verfügbar gemacht:
+
+- Management von Buchungen  
+- Ansicht aller Restaurant in der Nähe mir Auslastung / freien Tischen  
+- Ansicht aller digitalen Karten  
+- Kaufhistorie des Accounts
+
+## Version 7.0 \- Erweiterung durch neue Zahlungsanbieter
+
+Hierbei können neue Zahlungsanbieter wie SEPA-Lastschrift oder PayPal direkt im Account angelegt und für die Buchung und Bestellung verwendet werden. Auch eine physische Zahlung im Betrieb soll weiterhin möglich sein.
+
+# Vorgehen
+
+Das Vorgehen wird über GitHub-Projects getrackt sowie hier einmal als Tabelle mit Arbeitspaketen aufgelistet.
+
+| Nr. | Arbeitspaket | Aufgaben | Verantwortlicher | Termin |
+| :---- | :---- | :---- | :---- | :---- |
+| 1 | Erstellung eines Projektplans | Erstellung eines Projektplans mit Problem, Lösung, Umfang, Versionen, Arbeitspaketen, Rollen, Risiken und Gegenmaßnahmen sowie Entscheidungen und Änderungen | Marius Schmidt Calvin Schwob | 10.12.2026 |
+| 2 | Erstellung eines MVP-Projekts zum Vorzeigen bei Firmen und Idee zu Pitchen. | Erstellung des im Abschnitt “Im Umfang des MVP-Produkts” genannten Softwareprodukts. Dies dient als Vorzeige-Produkt bei Firmen, um Kunden zu gewinnen. | Marius Schmidt Calvin Schwob | 27.12.2026 |
+| 3 | Feldforschung und Pitch bei Firmen | Ausarbeitung der Firmen, welche an so einem Produkt interessiert sind. Dabei direkt Akquise bei Kunden. | Marius Schmidt Calvin Schwob | 17.01.2027 |
+| 4 | Erstellung von V 2.0 \- Customizing und Management über Onlineportal für Kunden  | Hierbei werden erweiterte Management-Features für unsere Kunden eingeführt. | Marius Schmidt Calvin Schwob | 31.03.2027 |
+| 5 | Erstellung von V 3.0 \- Verbesserte Buchungserfahrung für Endkunden | Hierbei wird die Buchungserfahrung für Kunden durch das Bestellen von Gerichten zu Wunschzeiten auf digitalen Karten verbessert. | Marius Schmidt Calvin Schwob | 31.05.2027 |
+| 6 | Erstellung von V 4.0 \- Erweitertes Marketing für Kunden | Hierbei werden erweiterte Marketingmöglichkeiten für Kunden integriert, welcher die Funktionalität unseres Produkts über die MVP-Funktionalitäten hebt Dazu zählen z.B.: | Marius Schmidt Calvin Schwob | 31.07.2027 |
+| 7 | Erstellung von V 5.0 \- Integration des sozialen Aspektes | Hierbei werden Funktionalitäten eines sozialen Netzwerkes in die Buchung eingebracht. Damit können Buchungen von Tischen für mehrere Accounts freigegeben werden (Gruppenbuchungen) sowie Bestellungen geteilt werden. | Marius Schmidt Calvin Schwob | 30.09.2027 |
+| 8 | Erstellung V 6.0 \- Einführung einer App | Hierbei sollten alle vorher implementierten Funktionen in einer Smartphone-App verfügbar sein. Dabei werden neue Funktionen verfügbar gemacht: | Marius Schmidt Calvin Schwob | 31.12.2027 |
+| 9 | Erstellung von V 7.0 \- Erweiterung durch neue Zahlungsanbieter | Hierbei können neue Zahlungsanbieter wie SEPA-Lastschrift oder PayPal direkt im Account angelegt und für die Buchung und Bestellung verwendet werden. Auch eine physische Zahlung im Betrieb soll weiterhin möglich sein. | Marius Schmidt Calvin Schwob | 31.06.2028 |
+
+# 
