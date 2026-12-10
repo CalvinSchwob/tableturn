@@ -275,6 +275,11 @@ table.data .actions { text-align: right; }
 .linkish:hover { background: var(--accent-soft); }
 #t-new { margin-top: .8rem; }
 
+/* Demo-Modus (ohne Server, z. B. GitHub Pages) */
+.demo-banner { background: #fff4d6; color: #6b4e00; border-bottom: 1px solid #f0d98c; padding: .45rem 1.5rem; font-size: .85rem; display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: center; justify-content: center; }
+.demo-banner button { font: inherit; font-size: .8rem; background: #fff; border: 1px solid #e3c66b; color: #6b4e00; border-radius: 7px; padding: .15rem .6rem; cursor: pointer; }
+.demo-banner button:hover { background: #fffaf0; }
+
 /* Toast */
 .toast { position: fixed; bottom: 1.2rem; left: 50%; transform: translateX(-50%); z-index: 100; padding: .7rem 1.1rem; border-radius: 10px; color: #fff; background: var(--navy); box-shadow: var(--shadow); font-weight: 600; }
 .toast.error { background: var(--busy-dark); }

@@ -42,7 +42,38 @@ export const overlaps = (slots, start, end) => slots.some((s) => toMin(s.start) 
 export const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// Läuft die App mit Node-Server ("server") oder ohne, z. B. auf GitHub Pages ("demo")?
+let modePromise;
+export function backendMode() {
+  modePromise ||= (async () => {
+    const forced = new URLSearchParams(location.search).has('demo');
+    if (forced || location.protocol === 'file:' || location.hostname.endsWith('github.io')) return 'demo';
+    try {
+      const r = await fetch('/api/config', { cache: 'no-store' });
+      if (r.ok && (r.headers.get('content-type') || '').includes('json')) return 'server';
+    } catch {
+      /* kein Server erreichbar */
+    }
+    return 'demo';
+  })().then(async (mode) => {
+    if (mode === 'demo') (await import('./mock.js')).showDemoBanner();
+    return mode;
+  });
+  return modePromise;
+}
+
 export async function api(path, { method = 'GET', body, token } = {}) {
+  if ((await backendMode()) === 'demo') {
+    const { mockRequest } = await import('./mock.js');
+    const { status, data } = mockRequest(method, path, body, token);
+    if (status >= 400) {
+      const err = new Error(data.error || `Fehler ${status}`);
+      err.status = status;
+      throw err;
+    }
+    return data;
+  }
+
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
