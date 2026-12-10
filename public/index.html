@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tableturn – Tisch reservieren</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="logo">◎</span>tableturn</a>
+    <span class="restaurant" id="restaurant-name"></span>
+    <nav><a href="/admin">Admin</a></nav>
+  </header>
+
+  <main class="container">
+    <ol class="steps" id="steps">
+      <li data-step="1"><span>1</span>Datum &amp; Uhrzeit</li>
+      <li data-step="2"><span>2</span>Tisch wählen</li>
+      <li data-step="3"><span>3</span>Ihre Daten</li>
+      <li data-step="4"><span>4</span>Bestätigung</li>
+    </ol>
+
+    <section class="card controls">
+      <label>Datum <input type="date" id="f-date"></label>
+      <label>Uhrzeit <input type="time" id="f-time" step="900"></label>
+      <label>Personen <select id="f-guests"></select></label>
+      <button type="button" id="btn-now" class="btn ghost live-btn"><i class="pulse"></i>Jetzt</button>
+      <div class="summary" id="summary"></div>
+    </section>
+
+    <section class="card plan">
+      <div class="plan-head">
+        <h2>Sitzplan</h2>
+        <div class="legend">
+          <span><i class="sw free"></i>Frei</span>
+          <span><i class="sw busy"></i>Reserviert</span>
+          <span><i class="sw selected"></i>Ausgewählt</span>
+          <span><i class="sw dim"></i>Zu wenig Plätze</span>
+        </div>
+      </div>
+      <div id="closed-hint" class="hint" hidden></div>
+      <div class="floor-wrap"><svg id="floor" class="floor" aria-label="Grundriss des Restaurants"></svg></div>
+      <p class="muted small">Klicken Sie auf einen Tisch, um seine Belegung zu sehen und ihn zu reservieren – auch für spätere Tage.</p>
+    </section>
+  </main>
+
+  <div class="modal-backdrop" id="modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+      <header class="modal-head">
+        <div>
+          <h2 id="m-title"></h2>
+          <p id="m-sub" class="muted"></p>
+        </div>
+        <button type="button" class="icon-btn" id="m-close" aria-label="Schließen">✕</button>
+      </header>
+
+      <div class="modal-body" id="m-body">
+        <div class="m-grid">
+          <section class="m-cal">
+            <h3>Belegungskalender</h3>
+            <div class="cal" id="cal"></div>
+            <h3 id="day-title" class="day-title"></h3>
+            <div class="timeline" id="timeline"></div>
+            <ul class="slots" id="day-slots"></ul>
+          </section>
+
+          <form class="m-form" id="b-form" novalidate>
+            <h3>Reservierung</h3>
+            <div class="row2">
+              <label>Vorname<input name="firstName" required maxlength="80" autocomplete="given-name"></label>
+              <label>Nachname<input name="lastName" required maxlength="80" autocomplete="family-name"></label>
+            </div>
+            <label>E-Mail<input type="email" name="email" required maxlength="200" autocomplete="email"></label>
+            <label>Datum<input type="date" name="date" required></label>
+            <div class="row2">
+              <label>Uhrzeit<select name="start" required></select></label>
+              <label>Dauer<select name="duration"></select></label>
+            </div>
+            <label>Personen<select name="guests"></select></label>
+            <div class="form-error" id="b-error" hidden></div>
+            <button class="btn primary block" type="submit" id="b-submit">Verbindlich reservieren</button>
+            <p class="muted small">Andere Gäste sehen im Kalender nur die belegten Zeiten – niemals Ihre persönlichen Daten.</p>
+          </form>
+        </div>
+      </div>
+
+      <div class="modal-body" id="m-confirm" hidden></div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/booking.js"></script>
+</body>
+</html>
