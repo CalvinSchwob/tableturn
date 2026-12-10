@@ -103,3 +103,23 @@ Das Vorgehen wird über GitHub-Projects getrackt sowie hier einmal als Tabelle m
 | 9 | Erstellung von V 7.0 \- Erweiterung durch neue Zahlungsanbieter | Hierbei können neue Zahlungsanbieter wie SEPA-Lastschrift oder PayPal direkt im Account angelegt und für die Buchung und Bestellung verwendet werden. Auch eine physische Zahlung im Betrieb soll weiterhin möglich sein. | Marius Schmidt Calvin Schwob | 31.06.2028 |
 
 # 
+# Demo-App (Prototyp Buchungs-Plugin)
+
+Testweise Web-App zur Tischreservierung im Stil einer Airline-Sitzplatzbuchung. Reines Node.js ohne externe Abhängigkeiten, Daten liegen in `data/db.json` (wird beim ersten Start mit Demo-Daten angelegt).
+
+```bash
+npm start            # startet http://localhost:3000
+npm run reset        # Datenbank mit Demo-Daten neu erzeugen
+```
+
+- **Buchungsansicht** `http://localhost:3000` – Grundriss mit freien (grün) und reservierten (rot) Tischen zur gewählten Zeit, Belegungskalender pro Tisch, Reservierung per Formular.
+- **Admin-Tool** `http://localhost:3000/admin` – Belegungsplan pro Tag, Buchungsliste mit Suche/CSV-Export, Buchungen bearbeiten/löschen, Tische im Grundriss verschieben und bearbeiten. Demo-Passwort `admin` (über `ADMIN_PASSWORD` änderbar, Port über `PORT`).
+
+## GitHub Pages (Demo-Modus)
+
+GitHub Pages kann keinen Node-Server ausführen. Die App erkennt das automatisch und läuft dort im **Demo-Modus**: dieselbe Logik (`public/js/core.js`) läuft im Browser, Daten werden im `localStorage` gespeichert. Gast- und Admin-Ansicht teilen sich die Daten daher nur im selben Browser. Ein gelber Hinweisbalken zeigt den Modus an und erlaubt das Zurücksetzen der Demo-Daten.
+
+Einrichtung (einmalig): **Settings → Pages → Build and deployment → Source: „GitHub Actions“**. Danach veröffentlicht der Workflow `.github/workflows/pages.yml` bei jedem Push auf `main` den Ordner `public/`.
+
+- Buchungsansicht: `https://<user>.github.io/tableturn/`
+- Admin-Tool: `https://<user>.github.io/tableturn/admin.html` (Demo-Passwort `admin`)

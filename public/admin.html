@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tableturn – Admin</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="admin">
+  <header class="topbar">
+    <a class="brand" href="admin.html"><span class="logo">◎</span>tableturn <span class="badge">Admin</span></a>
+    <span class="restaurant" id="restaurant-name"></span>
+    <nav>
+      <a href="./" target="_blank" rel="noopener">Buchungsansicht ↗</a>
+      <button type="button" id="logout" class="btn ghost small" hidden>Abmelden</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section id="login-view" class="card login" hidden>
+      <h2>Admin-Anmeldung</h2>
+      <form id="login-form">
+        <label>Passwort<input type="password" name="password" required autocomplete="current-password"></label>
+        <div class="form-error" id="login-error" hidden></div>
+        <button class="btn primary block" type="submit">Anmelden</button>
+        <p class="muted small">Demo-Passwort: <code>admin</code> (änderbar über die Umgebungsvariable <code>ADMIN_PASSWORD</code>)</p>
+      </form>
+    </section>
+
+    <section id="app-view" hidden>
+      <nav class="tabs">
+        <button type="button" class="tab active" data-tab="plan">Belegungsplan</button>
+        <button type="button" class="tab" data-tab="list">Alle Buchungen</button>
+        <button type="button" class="tab" data-tab="tables">Tische &amp; Grundriss</button>
+      </nav>
+
+      <!-- Belegungsplan (Gantt) -->
+      <div class="tab-panel" id="tab-plan">
+        <div class="card controls">
+          <button type="button" class="icon-btn" id="day-prev" aria-label="Vorheriger Tag">‹</button>
+          <input type="date" id="plan-date" aria-label="Datum">
+          <button type="button" class="icon-btn" id="day-next" aria-label="Nächster Tag">›</button>
+          <button type="button" class="btn ghost" id="day-today">Heute</button>
+          <div class="summary" id="plan-summary"></div>
+          <button type="button" class="btn primary" id="new-booking">+ Neue Buchung</button>
+        </div>
+        <div class="card">
+          <div class="gantt" id="gantt"></div>
+          <p class="muted small">Klick auf eine Buchung zum Bearbeiten · Klick auf eine freie Stelle legt dort eine neue Buchung an.</p>
+        </div>
+      </div>
+
+      <!-- Liste -->
+      <div class="tab-panel" id="tab-list" hidden>
+        <div class="card controls">
+          <label>Von<input type="date" id="l-from"></label>
+          <label>Bis<input type="date" id="l-to"></label>
+          <label class="grow">Suche<input type="search" id="l-q" placeholder="Name, E-Mail, Buchungscode, Tisch …"></label>
+          <button type="button" class="btn ghost" id="l-csv">CSV-Export</button>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table class="data">
+              <thead>
+                <tr><th>Datum</th><th>Zeit</th><th>Tisch</th><th>Name</th><th>E-Mail</th><th>Pers.</th><th>Code</th><th></th></tr>
+              </thead>
+              <tbody id="l-body"></tbody>
+            </table>
+          </div>
+          <p class="muted small" id="l-count"></p>
+        </div>
+      </div>
+
+      <!-- Tische -->
+      <div class="tab-panel" id="tab-tables" hidden>
+        <div class="tables-layout">
+          <div class="card plan">
+            <div class="plan-head">
+              <h2>Grundriss bearbeiten</h2>
+              <div class="legend">
+                <span><i class="sw free"></i>Jetzt frei</span>
+                <span><i class="sw busy"></i>Jetzt belegt</span>
+                <button type="button" class="btn primary small" id="add-table">+ Tisch</button>
+              </div>
+            </div>
+            <div class="floor-wrap"><svg id="admin-floor" class="floor editable"></svg></div>
+            <p class="muted small">Tische per Drag &amp; Drop verschieben, anklicken für Details.</p>
+          </div>
+          <aside class="card" id="table-panel"></aside>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Buchung bearbeiten -->
+  <div class="modal-backdrop" id="edit-modal" hidden>
+    <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="e-title">
+      <header class="modal-head">
+        <div><h2 id="e-title">Buchung</h2><p class="muted" id="e-sub"></p></div>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </header>
+      <form class="modal-body m-form" id="e-form" novalidate>
+        <div class="row2">
+          <label>Tisch<select name="tableId" required></select></label>
+          <label>Personen<input type="number" name="guests" min="1" max="20" required></label>
+        </div>
+        <label>Datum<input type="date" name="date" required></label>
+        <div class="row2">
+          <label>Von<input type="time" name="start" step="900" required></label>
+          <label>Bis<input type="time" name="end" step="900" required></label>
+        </div>
+        <div class="row2">
+          <label>Vorname<input name="firstName" required></label>
+          <label>Nachname<input name="lastName" required></label>
+        </div>
+        <label>E-Mail<input type="email" name="email" required></label>
+        <div class="form-error" id="e-error" hidden></div>
+        <div class="form-actions">
+          <button type="button" class="btn danger" id="e-delete">Löschen</button>
+          <span class="grow"></span>
+          <button type="button" class="btn ghost" data-close>Abbrechen</button>
+          <button type="submit" class="btn primary">Speichern</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script type="module" src="js/admin.js"></script>
+</body>
+</html>
