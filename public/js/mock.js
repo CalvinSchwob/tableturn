@@ -6,7 +6,8 @@ import { handleApi, seedDb, newToken } from './core.js';
 
 const DB_KEY = 'tableturn-demo-db';
 const SESSION_KEY = 'tableturn-demo-sessions';
-const DEMO_PASSWORD = 'admin';
+const DEMO_PASSWORD = 'admin'; // Startpasswort des Demo-Restaurants
+const PLATFORM_PASSWORD = 'platform';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 function readJson(key) {
@@ -17,36 +18,53 @@ function readJson(key) {
   }
 }
 
+// shortcut: Im Demo-Modus liegt alles im Browser des Nutzers – echte Passwortsicherheit ist hier nicht möglich,
+// daher nur eine einfache Kennzeichnung statt Hash. Der Node-Server verwendet scrypt.
+const demoHash = (pw) => `demo$${pw}`;
+
 function loadDb() {
   const db = readJson(DB_KEY);
-  if (db && Array.isArray(db.tables) && Array.isArray(db.bookings)) return db;
-  const fresh = seedDb();
+  // neues Format { tenants } oder älteres (ein Restaurant) – core.js stellt Letzteres automatisch um
+  if (db && (Array.isArray(db.tenants) || (Array.isArray(db.tables) && Array.isArray(db.bookings)))) return db;
+  const fresh = seedDb(demoHash(DEMO_PASSWORD));
   localStorage.setItem(DB_KEY, JSON.stringify(fresh));
   return fresh;
 }
 
 const sessions = () => readJson(SESSION_KEY) || {};
+const saveSessions = (s) => localStorage.setItem(SESSION_KEY, JSON.stringify(s));
+
+// Gleiche Schnittstelle wie im Server (siehe core.handleApi)
 const auth = {
-  login(password) {
-    if (password !== DEMO_PASSWORD) return null;
+  defaultAdminPassword: DEMO_PASSWORD,
+  hashPassword: demoHash,
+  verifyPassword: (pw, stored) => demoHash(pw) === stored,
+  platformLogin: (pw) => pw === PLATFORM_PASSWORD,
+  createSession(info) {
     const token = newToken();
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ ...sessions(), [token]: Date.now() + SESSION_TTL_MS }));
+    saveSessions({ ...sessions(), [token]: { ...info, exp: Date.now() + SESSION_TTL_MS } });
     return token;
   },
-  check(token) {
-    return (sessions()[token] || 0) > Date.now();
+  session(token) {
+    const s = sessions()[token];
+    return s && s.exp > Date.now() ? s : null;
   },
   logout(token) {
     const s = sessions();
     delete s[token];
-    localStorage.setItem(SESSION_KEY, JSON.stringify(s));
+    saveSessions(s);
+  },
+  revokeTenant(tenantId, { includeSupport = false } = {}) {
+    const s = sessions();
+    for (const [t, x] of Object.entries(s)) if (x.tenantId === tenantId && (includeSupport || x.via !== 'platform')) delete s[t];
+    saveSessions(s);
   },
 };
 
-export function mockRequest(method, path, body, token) {
+export function mockRequest(method, path, body, token, tenant) {
   const url = new URL(path, 'http://demo.local');
   const db = loadDb();
-  const result = handleApi(db, { method, path: url.pathname, query: url.searchParams, body: body || {}, token: token || null }, auth);
+  const result = handleApi(db, { method, path: url.pathname, query: url.searchParams, body: body || {}, token: token || null, tenant: tenant || null }, auth);
   if (result.changed) localStorage.setItem(DB_KEY, JSON.stringify(db));
   return JSON.parse(JSON.stringify(result)); // Kopie, wie bei einer echten Netzwerkantwort
 }
@@ -54,7 +72,7 @@ export function mockRequest(method, path, body, token) {
 export function resetDemo() {
   localStorage.removeItem(DB_KEY);
   localStorage.removeItem(SESSION_KEY);
-  sessionStorage.removeItem('tt-admin-token');
+  for (const k of Object.keys(sessionStorage)) if (k.startsWith('tt-')) sessionStorage.removeItem(k);
 }
 
 export function showDemoBanner() {

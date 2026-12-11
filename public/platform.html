@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>tableturn – Plattform</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<!-- Plattform-Verwaltung für tableturn (den Anbieter): alle Firmen/Restaurants sehen, anlegen, sperren,
+     Passwort zurücksetzen und per Support-Zugriff in deren Admin-Panel arbeiten. -->
+<body class="admin">
+  <header class="topbar">
+    <a class="brand" href="platform.html"><span class="logo">◎</span>tableturn <span class="badge">Plattform</span></a>
+    <nav>
+      <button type="button" id="logout" class="btn ghost small" hidden>Abmelden</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section id="login-view" class="card login" hidden>
+      <h2>Plattform-Anmeldung</h2>
+      <form id="login-form">
+        <label>Passwort<input type="password" name="password" required autocomplete="current-password"></label>
+        <div class="form-error" id="login-error" hidden></div>
+        <button class="btn primary block" type="submit">Anmelden</button>
+        <p class="muted small">Demo-Passwort: <code>platform</code> (auf dem Server über <code>PLATFORM_PASSWORD</code> setzen)</p>
+      </form>
+    </section>
+
+    <section id="app-view" hidden>
+      <div class="card controls">
+        <label>Suche<input type="search" id="search" placeholder="Name, Kürzel, E-Mail …"></label>
+        <div class="summary" id="summary"></div>
+        <button type="button" class="btn primary" id="new-tenant">+ Firma anlegen</button>
+      </div>
+      <div class="card table-wrap">
+        <table class="data">
+          <thead><tr><th>Firma</th><th>Status</th><th>Kontakt</th><th>Tische / Plätze</th><th>Buchungen (kommend / gesamt)</th><th>Letzte Buchung</th><th>Angelegt</th><th></th></tr></thead>
+          <tbody id="tenant-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Firma anlegen / bearbeiten -->
+  <div class="modal-backdrop" id="t-modal" hidden>
+    <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="t-title">
+      <header class="modal-head">
+        <div><h2 id="t-title">Firma</h2><p class="muted" id="t-sub"></p></div>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </header>
+      <div class="modal-body">
+        <div class="stats" id="t-stats"></div>
+        <form class="m-form" id="t-form" novalidate>
+          <label>Name des Restaurants<input name="name" required maxlength="80"></label>
+          <label id="t-slug-field">Kürzel (optional)<input name="slug" pattern="[a-z0-9-]{2,40}" placeholder="wird aus dem Namen erzeugt"><small class="muted">erscheint in den Links: <code>?r=kuerzel</code></small></label>
+          <div class="row2">
+            <label>E-Mail<input type="email" name="email"></label>
+            <label>Telefon<input type="tel" name="phone"></label>
+          </div>
+          <div class="form-error" id="t-error" hidden></div>
+          <div class="form-actions">
+            <span class="grow"></span>
+            <button type="button" class="btn ghost" data-close>Abbrechen</button>
+            <button type="submit" class="btn primary" id="t-save">Speichern</button>
+          </div>
+        </form>
+        <div id="t-actions" class="platform-actions">
+          <h3>Verwaltung</h3>
+          <div class="form-actions wrap">
+            <button type="button" class="btn primary" id="t-support">Admin-Panel öffnen (Support-Zugriff) ↗</button>
+            <a class="btn ghost" id="t-booking" target="_blank" rel="noopener">Buchungsseite ↗</a>
+          </div>
+          <div class="form-actions wrap">
+            <button type="button" class="btn ghost" id="t-reset">Passwort zurücksetzen</button>
+            <button type="button" class="btn ghost" id="t-status"></button>
+            <span class="grow"></span>
+            <button type="button" class="btn danger" id="t-delete">Firma löschen</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Einmalig angezeigtes Passwort + Links -->
+  <div class="modal-backdrop" id="s-modal" hidden>
+    <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="s-title">
+      <header class="modal-head">
+        <div><h2 id="s-title">Zugangsdaten</h2><p class="muted">Das Passwort wird nur jetzt angezeigt. Das Restaurant muss es bei der ersten Anmeldung ändern.</p></div>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </header>
+      <div class="modal-body m-form" id="s-body"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="js/platform.js"></script>
+</body>
+</html>
