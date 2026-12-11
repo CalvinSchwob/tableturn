@@ -268,10 +268,11 @@ async function createMysqlStore(url, options = {}) {
 
   /** Gast über die E-Mail anlegen bzw. Namen aktualisieren (nicht bei Gästen mit Konto – dort gilt das Profil); liefert die customer_id. */
   async function upsertCustomer(db, tid, b) {
-    const keep = 'EXISTS (SELECT 1 FROM customer_accounts a WHERE a.tenant_id = customers.tenant_id AND a.customer_id = customers.id)';
+    // Konto-Prüfung als eigene Abfrage: TiDB kann keine Unterabfrage auf die Zeile in ON DUPLICATE KEY UPDATE
+    const keep = (await rows(db, 'SELECT 1 FROM customers c JOIN customer_accounts a ON a.tenant_id = c.tenant_id AND a.customer_id = c.id WHERE c.tenant_id = ? AND c.email = ?', [tid, b.email])).length > 0;
     await db.query(
       `INSERT INTO customers (tenant_id, id, email, first_name, last_name) VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE first_name = IF(${keep}, customers.first_name, VALUES(first_name)), last_name = IF(${keep}, customers.last_name, VALUES(last_name))`,
+       ON DUPLICATE KEY UPDATE ${keep ? 'id = id' : 'first_name = VALUES(first_name), last_name = VALUES(last_name)'}`,
       [tid, `c${crypto.randomBytes(8).toString('hex')}`, b.email, b.firstName, b.lastName]
     );
     return (await rows(db, 'SELECT id FROM customers WHERE tenant_id = ? AND email = ?', [tid, b.email]))[0].id;
