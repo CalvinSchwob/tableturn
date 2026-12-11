@@ -224,7 +224,7 @@ export function createDesignEditor(ctx) {
         ? { shape: 'round', w: 70, h: 70, seats: 4 }
         : shape === 'rect'
           ? { shape: 'rect', w: 100, h: 60, seats: 6 }
-          : { shape: 'L', w: 120, h: 110, arm: 50, rot: 0, seats: 5 };
+          : { shape: 'L', w: 100, h: 92, arm: 42, rot: 0, seats: 5 }; // passt samt Stühlen in die 160er-Spalten
     const T = D.work.texts;
     const items = [
       ['free', { status: 'free' }, T.free],

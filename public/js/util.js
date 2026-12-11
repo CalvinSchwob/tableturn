@@ -33,7 +33,7 @@ export const monthLabel = (key) => {
   return new Date(y, m - 1, 1).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
 };
 
-export const durationLabel = (m) => `${(m / 60).toLocaleString('de-DE')} Std.`;
+export const durationLabel = (m) => (m < 60 ? `${m} Min.` : `${(m / 60).toLocaleString('de-DE')} Std.`);
 
 export const isBusyAt = (slots, t) => slots.some((s) => toMin(s.start) <= t && t < toMin(s.end));
 

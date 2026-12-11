@@ -3,6 +3,7 @@ import {
   monthLabel, durationLabel, isBusyAt, overlaps,
 } from './util.js';
 import { renderFloor } from './floorplan.js';
+import { dayHours, isOpenAt, rangesLabel } from './settings.js';
 import { applyTheme, normalizeTheme } from './theme.js';
 import { ALLERGENS, ADDITIVES, DIETS, tagLabel, formatPrice, offerLabel, offerStatus, matchesFilter, orderListHtml, orderBreakdown } from './menu.js';
 
@@ -40,9 +41,28 @@ const form = $('#b-form');
 
 // ------------------------------------------------------------ Hilfen
 
-const openMin = () => toMin(state.config.open);
-const closeMin = () => toMin(state.config.close);
-const maxDate = () => dateStr(addDays(new Date(), state.config.maxDaysAhead));
+const settings = () => state.config.settings;
+const hoursOf = (ds) => dayHours(settings(), ds);
+const openMin = (ds) => toMin(hoursOf(ds).open);
+const closeMin = (ds) => toMin(hoursOf(ds).close);
+const maxDate = () => dateStr(addDays(new Date(), settings().booking.maxDaysAhead));
+const phoneHint = () => (settings().contact.phone ? ` Telefon: ${settings().contact.phone}` : '');
+
+/** Nächster Tag (ab ds), an dem geöffnet ist – sonst ds selbst. */
+function nextOpenDate(ds) {
+  for (let i = 0, d = new Date(`${ds}T00:00:00`); i < 60; i++, d = addDays(d, 1)) {
+    if (dateStr(d) > maxDate()) break;
+    if (!hoursOf(dateStr(d)).closed) return dateStr(d);
+  }
+  return ds;
+}
+
+/** Stundenraster für Zeitachsen (volle Stunden, auch wenn um :30 geöffnet wird). */
+function hourMarks(open, close) {
+  const marks = [];
+  for (let h = Math.ceil(open / 60) * 60; h <= close; h += 60) marks.push(h);
+  return marks;
+}
 
 function setStep(n) {
   for (const li of document.querySelectorAll('#steps li')) {
@@ -108,7 +128,8 @@ function setData({ tables, floors }) {
 
 function render() {
   const t = toMin(state.time || '00:00');
-  const closed = t < openMin() || t >= closeMin();
+  const hours = hoursOf(state.date);
+  const closed = !isOpenAt(hours, t);
   const isFree = (tb) => !isBusyAt(state.avail[tb.id] || [], t) && tb.seats >= state.guests;
   const free = state.tables.filter(isFree).length;
   const floor = currentFloor();
@@ -143,8 +164,12 @@ function render() {
   });
 
   const hint = $('#closed-hint');
-  hint.hidden = !closed;
-  hint.textContent = `Um ${state.time} Uhr ist das Restaurant geschlossen (Öffnungszeiten ${state.config.open}–${state.config.close} Uhr). Sie können trotzdem einen Tisch anklicken und eine Zeit wählen.`;
+  hint.textContent = !settings().booking.online
+    ? `Online-Reservierungen sind derzeit nicht möglich.${phoneHint()}`
+    : hours.closed
+      ? `Am ${formatDateLong(state.date)} ist das Restaurant geschlossen (${hours.reason}). Sie können trotzdem einen Tisch anklicken und einen anderen Tag wählen.`
+      : `Um ${state.time} Uhr ist das Restaurant geschlossen (Öffnungszeiten an diesem Tag: ${rangesLabel(hours.ranges)}). Sie können trotzdem einen Tisch anklicken und eine Zeit wählen.`;
+  hint.hidden = !closed && settings().booking.online;
 
   $('#summary').innerHTML =
     `<strong>${free}</strong> von ${state.tables.length} Tischen frei` +
@@ -164,17 +189,20 @@ const daySlots = (ds) => modal.months[ds.slice(0, 7)]?.[ds] || [];
 async function openModal(table) {
   modal.table = table;
   modal.months = {};
-  modal.date = state.date < dateStr() ? dateStr() : state.date;
+  modal.date = nextOpenDate(state.date < dateStr() ? dateStr() : state.date);
   modal.viewMonth = modal.date.slice(0, 7);
   modal.preferredStart = state.time;
 
   $('#m-title').textContent = `Tisch ${table.name}`;
   $('#m-sub').textContent = [`${table.seats} Plätze`, table.area, state.floors.length > 1 && floorName(table.floorId)].filter(Boolean).join(' · ');
 
-  form.guests.innerHTML = Array.from({ length: table.seats }, (_, i) => `<option value="${i + 1}">${i + 1} ${i ? 'Personen' : 'Person'}</option>`).join('');
-  form.guests.value = String(Math.min(state.guests, table.seats));
-  form.duration.innerHTML = state.config.durations.map((d) => `<option value="${d}">${durationLabel(d)}</option>`).join('');
-  form.duration.value = '120';
+  const maxGuests = settings().booking.maxGuests ? Math.min(table.seats, settings().booking.maxGuests) : table.seats;
+  form.guests.innerHTML = Array.from({ length: maxGuests }, (_, i) => `<option value="${i + 1}">${i + 1} ${i ? 'Personen' : 'Person'}</option>`).join('');
+  form.guests.value = String(Math.min(state.guests, maxGuests));
+  form.duration.innerHTML = settings().booking.durations.map((d) => `<option value="${d}">${durationLabel(d)}</option>`).join('');
+  form.duration.value = String(settings().booking.defaultDuration);
+  $('#guest-note').hidden = !settings().booking.guestNote;
+  $('#guest-note').textContent = settings().booking.guestNote;
   form.date.min = dateStr();
   form.date.max = maxDate();
   form.date.value = modal.date;
@@ -183,7 +211,7 @@ async function openModal(table) {
   modal.cart = new Map();
   modal.note = '';
   try {
-    menu.data = (await api('/api/menu')).menu;
+    menu.data = settings().preorder.enabled ? (await api('/api/menu')).menu : { categories: [], items: [] };
   } catch {
     /* ohne Karte weiter buchbar */
   }
@@ -210,7 +238,12 @@ function closeModal() {
 }
 
 async function setModalDate(ds) {
-  if (!ds || ds < dateStr() || ds > maxDate()) return;
+  if (!ds || ds < dateStr() || ds > maxDate() || hoursOf(ds).closed) {
+    form.date.value = modal.date;
+    if (ds && hoursOf(ds).closed) showError(`Am ${formatDateLong(ds)} ist das Restaurant geschlossen (${hoursOf(ds).reason}).`);
+    return;
+  }
+  showError('');
   modal.date = ds;
   modal.viewMonth = ds.slice(0, 7);
   form.date.value = ds;
@@ -377,7 +410,6 @@ function renderCalendar() {
   const today = dateStr();
   const max = maxDate();
   const data = modal.months[modal.viewMonth] || {};
-  const dayLen = closeMin() - openMin();
   const curMonth = today.slice(0, 7);
 
   let html = `<div class="cal-head">
@@ -392,10 +424,12 @@ function renderCalendar() {
     const ds = `${modal.viewMonth}-${String(d).padStart(2, '0')}`;
     const slots = data[ds] || [];
     const booked = slots.reduce((sum, s) => sum + toMin(s.end) - toMin(s.start), 0);
-    const load = Math.min(100, Math.round((booked / dayLen) * 100));
-    const disabled = ds < today || ds > max;
-    const cls = ['cal-day', disabled && 'past', ds === today && 'today', ds === modal.date && 'selected', slots.length && 'has'].filter(Boolean).join(' ');
-    const title = slots.length ? `${slots.length} Reservierung(en): ${slots.map((s) => `${s.start}–${s.end}`).join(', ')}` : 'Keine Reservierungen';
+    const hours = hoursOf(ds);
+    const openTotal = hours.ranges.reduce((sum, r) => sum + toMin(r.close) - toMin(r.open), 0);
+    const load = Math.min(100, Math.round((booked / openTotal) * 100));
+    const disabled = ds < today || ds > max || hours.closed;
+    const cls = ['cal-day', disabled && 'past', hours.closed && ds >= today && 'closed', ds === today && 'today', ds === modal.date && 'selected', slots.length && 'has'].filter(Boolean).join(' ');
+    const title = hours.closed ? `Geschlossen (${hours.reason})` : slots.length ? `${slots.length} Reservierung(en): ${slots.map((s) => `${s.start}–${s.end}`).join(', ')}` : 'Keine Reservierungen';
     html += `<button type="button" class="${cls}" data-date="${ds}" ${disabled ? 'disabled' : ''} title="${esc(title)}">
         <span>${d}</span>${slots.length ? `<i class="load" style="--load:${Math.max(load, 8)}%"></i>` : ''}
       </button>`;
@@ -416,15 +450,18 @@ function renderDay() {
 function renderStartOptions() {
   const dur = Number(form.duration.value);
   const slots = daySlots(modal.date);
-  const step = state.config.slotMinutes;
-  const isToday = modal.date === dateStr();
-  const nowM = nowMinutes();
+  const step = settings().booking.slotMinutes;
+  const earliest = Date.now() + settings().booking.leadMinutes * 60_000;
 
   const prevVal = form.start.value || (modal.preferredStart ? fromMin(Math.ceil(toMin(modal.preferredStart) / step) * step) : null);
   const opts = [];
-  for (let s = openMin(); s + dur <= closeMin(); s += step) {
-    if (isToday && s <= nowM) continue;
-    opts.push({ s, busy: overlaps(slots, s, s + dur) });
+  const hours = hoursOf(modal.date);
+  // Startzeiten je Zeitfenster (Raster ab Öffnung des Fensters); die Reservierung muss im Fenster enden
+  for (const r of hours.closed ? [] : hours.ranges) {
+    for (let s = toMin(r.open); s + dur <= toMin(r.close); s += step) {
+      if (new Date(`${modal.date}T${fromMin(s)}:00`).getTime() <= earliest) continue;
+      opts.push({ s, busy: overlaps(slots, s, s + dur) });
+    }
   }
 
   const enabled = opts.filter((o) => !o.busy);
@@ -439,20 +476,29 @@ function renderStartOptions() {
     ? opts.map((o) => `<option value="${fromMin(o.s)}" ${o.busy ? 'disabled' : ''}>${fromMin(o.s)} Uhr${o.busy ? ' – belegt' : ''}</option>`).join('')
     : '';
   if (chosen) form.start.value = fromMin(chosen.s);
-  else form.start.insertAdjacentHTML('afterbegin', '<option value="" selected>Keine freie Zeit</option>');
-  $('#b-submit').disabled = !chosen;
+  else form.start.insertAdjacentHTML('afterbegin', `<option value="" selected>${hours.closed ? 'Geschlossen' : 'Keine freie Zeit'}</option>`);
+  $('#b-submit').disabled = !chosen || !settings().booking.online;
+  if (!settings().booking.online) showError(`Online-Reservierungen sind derzeit nicht möglich.${phoneHint()}`);
   modal.preferredStart = null;
 }
 
 function renderTimeline() {
-  const open = openMin();
-  const close = closeMin();
+  const slots = daySlots(modal.date);
+  // Achse = Öffnungszeiten, erweitert um ältere Buchungen außerhalb (falls Zeiten geändert wurden)
+  const open = Math.min(openMin(modal.date), ...slots.map((s) => toMin(s.start)));
+  const close = Math.max(closeMin(modal.date), ...slots.map((s) => toMin(s.end)));
   const total = close - open;
   const pct = (m) => `${(((m - open) / total) * 100).toFixed(3)}%`;
-  const slots = daySlots(modal.date);
 
   let track = '';
-  for (let h = open; h <= close; h += 60) track += `<span class="tl-grid" style="left:${pct(h)}"></span>`;
+  for (const h of hourMarks(open, close)) track += `<span class="tl-grid" style="left:${pct(h)}"></span>`;
+  // Pausen zwischen den Zeitfenstern (z. B. Mittagspause) schraffiert
+  const ranges = hoursOf(modal.date).ranges;
+  for (let k = 1; k < ranges.length; k++) {
+    const a = toMin(ranges[k - 1].close);
+    const b = toMin(ranges[k].open);
+    track += `<span class="tl-blk pause" style="left:${pct(a)};width:calc(${pct(b)} - ${pct(a)})" title="Geschlossen ${ranges[k - 1].close}–${ranges[k].open} Uhr"></span>`;
+  }
   for (const s of slots) {
     const a = toMin(s.start);
     const b = toMin(s.end);
@@ -469,9 +515,23 @@ function renderTimeline() {
   }
 
   let scale = '';
-  for (let h = open; h <= close; h += 60) scale += `<span style="left:${pct(h)}">${h / 60}</span>`;
+  for (const h of hourMarks(open, close)) scale += `<span style="left:${pct(h)}">${h / 60}</span>`;
+  modal.axis = [open, close];
 
   $('#timeline').innerHTML = `<div class="tl-track" title="Klicken, um eine Startzeit zu wählen">${track}</div><div class="tl-scale">${scale}</div>`;
+}
+
+/** Kontaktdaten des Restaurants (Einstellungen) als Links. */
+function contactHtml() {
+  const c = settings().contact;
+  return [
+    c.phone && `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">☎ ${esc(c.phone)}</a>`,
+    c.email && `<a href="mailto:${esc(c.email)}">✉ ${esc(c.email)}</a>`,
+    c.website && `<a href="${esc(c.website)}" target="_blank" rel="noopener">${esc(c.website.replace(/^https?:\/\//i, ''))}</a>`,
+    c.address && `<span>📍 ${esc(c.address)}</span>`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function showError(msg) {
@@ -515,6 +575,7 @@ function showConfirmation(b) {
           </div>`
         : ''
     }
+    ${contactHtml() ? `<p class="pass-contact">Fragen oder Änderungen? ${contactHtml()}</p>` : ''}
     <div class="confirm-actions">
       <button type="button" class="btn primary" data-close>Fertig</button>
     </div>`;
@@ -577,13 +638,15 @@ function bindEvents() {
     const track = e.target.closest('.tl-track');
     if (!track) return;
     const r = track.getBoundingClientRect();
-    const step = state.config.slotMinutes;
-    const m = openMin() + ((e.clientX - r.left) / r.width) * (closeMin() - openMin());
-    const val = fromMin(Math.floor(m / step) * step);
-    const opt = [...form.start.options].find((o) => o.value === val);
+    const step = settings().booking.slotMinutes;
+    const [open, close] = modal.axis;
+    const m = open + ((e.clientX - r.left) / r.width) * (close - open);
+    // letzte Startzeit vor der Klickposition (Raster hängt vom Zeitfenster ab)
+    const opt = [...form.start.options].filter((o) => o.value && toMin(o.value) <= m && m < toMin(o.value) + step).pop();
     if (opt && !opt.disabled) {
-      form.start.value = val;
+      form.start.value = opt.value;
       renderTimeline();
+      renderMenu();
     }
   });
 
@@ -760,6 +823,7 @@ async function init() {
   $('#f-guests').value = String(Math.min(2, maxSeats));
   $('#f-date').min = dateStr();
   $('#f-date').max = maxDate();
+  $('#contact-line').innerHTML = contactHtml();
 
   setLive(true);
   setLiveTime();
