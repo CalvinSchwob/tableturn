@@ -697,3 +697,8 @@ table.data.mx-pivot tr:hover td { filter: brightness(.97); }
 .mx-legend small { flex-basis: 100%; }
 #pv-out { margin-top: .8rem; }
 @media (max-width: 900px) { .mx-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- Bestätigung speichern (Kalender, PDF, Wallet) ---------- */
+.pass-export { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin-top: 1rem; }
+.pass-export .btn { text-decoration: none; }
+.pass-export [aria-disabled="true"] { opacity: .5; pointer-events: none; }
