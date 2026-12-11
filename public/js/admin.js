@@ -1,5 +1,5 @@
 import { api, toMin, fromMin, dateStr, addDays, nowMinutes, esc, formatDateLong, formatDateShort, parseDate, isBusyAt } from './util.js';
-import { renderFloor } from './floorplan.js';
+import { createEditor } from './editor.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -7,11 +7,11 @@ const S = {
   token: sessionStorage.getItem('tt-admin-token'),
   config: null,
   tables: [],
+  floors: [],
   tab: 'plan',
   planDate: dateStr(),
   planBookings: [],
   listBookings: [],
-  selectedTableId: null,
   editing: null, // aktuell bearbeitete Buchung (null = neu)
 };
 
@@ -29,21 +29,29 @@ async function call(path, opts = {}) {
 }
 
 let toastTimer;
-function toast(msg, type = 'ok') {
+function toast(msg, type = 'ok', ms = 3500) {
   const el = $('#toast');
   el.textContent = msg;
   el.className = `toast ${type}`;
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), 3500);
+  toastTimer = setTimeout(() => (el.hidden = true), ms);
 }
 
 const openMin = () => toMin(S.config.open);
 const closeMin = () => toMin(S.config.close);
-const tableName = (id) => S.tables.find((t) => t.id === id)?.name || '?';
+const floorName = (id) => S.floors.find((f) => f.id === id)?.name || '';
+const floorOf = (tableId) => floorName(S.tables.find((t) => t.id === tableId)?.floorId);
+
+// Tische in Stockwerks-Reihenfolge; _prevFloor markiert den Wechsel zum nächsten Stockwerk
+function tablesByFloor() {
+  const order = new Map(S.floors.map((f, i) => [f.id, i]));
+  const sorted = [...S.tables].sort((a, b) => (order.get(a.floorId) ?? 99) - (order.get(b.floorId) ?? 99));
+  return sorted.map((t, i) => ({ ...t, _prevFloor: sorted[i - 1]?.floorId }));
+}
 
 async function loadTables() {
-  S.tables = (await api('/api/tables')).tables;
+  ({ tables: S.tables, floors: S.floors } = await api('/api/tables'));
 }
 
 // ------------------------------------------------------------ Login
@@ -81,7 +89,7 @@ async function switchTab(tab) {
 async function reloadCurrent() {
   if (S.tab === 'plan') await loadPlan();
   else if (S.tab === 'list') await loadList();
-  else await loadTablesTab();
+  else await editor.load();
 }
 
 // ------------------------------------------------------------ Belegungsplan (Gantt)
@@ -109,7 +117,12 @@ function renderGantt() {
   for (let h = open; h <= close; h += 60) html += `<span class="g-hour" style="left:${pct(h)}">${String(h / 60).padStart(2, '0')}:00</span>`;
   html += `</div></div>`;
 
-  for (const t of S.tables) {
+  // Tische nach Stockwerken gruppiert (Reihenfolge wie im Editor)
+  const multi = S.floors.length > 1;
+  for (const t of tablesByFloor()) {
+    if (multi && t.floorId !== t._prevFloor) {
+      html += `<div class="g-row g-floor"><div class="g-label">${esc(floorName(t.floorId))}</div><div></div></div>`;
+    }
     const items = S.planBookings.filter((b) => b.tableId === t.id);
     const busyNow = isToday && isBusyAt(items, now);
     html += `<div class="g-row">
@@ -155,7 +168,7 @@ async function loadList() {
           (b) => `<tr>
         <td>${esc(formatDateShort(b.date))}</td>
         <td>${esc(b.start)}–${esc(b.end)}</td>
-        <td><b>${esc(b.tableName)}</b></td>
+        <td><b>${esc(b.tableName)}</b>${S.floors.length > 1 ? `<br><small class="muted">${esc(floorOf(b.tableId))}</small>` : ''}</td>
         <td>${esc(b.firstName)} ${esc(b.lastName)}</td>
         <td><a href="mailto:${esc(b.email)}">${esc(b.email)}</a></td>
         <td>${b.guests}</td>
@@ -169,9 +182,9 @@ async function loadList() {
 }
 
 function exportCsv() {
-  const head = ['Datum', 'Von', 'Bis', 'Tisch', 'Vorname', 'Nachname', 'E-Mail', 'Personen', 'Code', 'Erstellt'];
+  const head = ['Datum', 'Von', 'Bis', 'Tisch', 'Stockwerk', 'Vorname', 'Nachname', 'E-Mail', 'Personen', 'Code', 'Erstellt'];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = S.listBookings.map((b) => [b.date, b.start, b.end, b.tableName, b.firstName, b.lastName, b.email, b.guests, b.code, b.createdAt].map(q).join(';'));
+  const rows = S.listBookings.map((b) => [b.date, b.start, b.end, b.tableName, floorOf(b.tableId), b.firstName, b.lastName, b.email, b.guests, b.code, b.createdAt].map(q).join(';'));
   const blob = new Blob(['﻿' + [head.join(';'), ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -180,157 +193,9 @@ function exportCsv() {
   URL.revokeObjectURL(a.href);
 }
 
-// ------------------------------------------------------------ Tische & Grundriss
+// ------------------------------------------------------------ Grundriss-Editor
 
-let todayAvail = {};
-
-async function loadTablesTab() {
-  await loadTables();
-  todayAvail = (await api(`/api/availability?date=${dateStr()}`)).bookings;
-  renderAdminFloor();
-  await renderTablePanel();
-}
-
-function renderAdminFloor() {
-  const now = nowMinutes();
-  renderFloor($('#admin-floor'), S.tables, {
-    draggable: true,
-    getState: (t) => ({
-      status: isBusyAt(todayAvail[t.id] || [], now) ? 'busy' : 'free',
-      selected: t.id === S.selectedTableId,
-      title: `Tisch ${t.name} – ziehen zum Verschieben`,
-    }),
-    onSelect: (t) => {
-      S.selectedTableId = t.id;
-      renderAdminFloor();
-      renderTablePanel();
-    },
-    onMove: async (t, x, y) => {
-      try {
-        const { table } = await call(`/api/admin/tables/${t.id}`, { method: 'PUT', body: { x, y } });
-        Object.assign(t, table);
-        S.selectedTableId = t.id;
-        toast(`Tisch ${t.name} verschoben.`);
-      } catch (err) {
-        toast(err.message, 'error');
-      }
-      renderAdminFloor();
-      renderTablePanel();
-    },
-  });
-}
-
-async function renderTablePanel() {
-  const panel = $('#table-panel');
-  const t = S.tables.find((x) => x.id === S.selectedTableId);
-  if (!t) {
-    const seats = S.tables.reduce((s, x) => s + x.seats, 0);
-    const busy = S.tables.filter((x) => isBusyAt(todayAvail[x.id] || [], nowMinutes())).length;
-    panel.innerHTML = `<h3>Übersicht</h3>
-      <div class="stats">
-        <div><b>${S.tables.length}</b><small>Tische</small></div>
-        <div><b>${seats}</b><small>Plätze</small></div>
-        <div><b>${busy}</b><small>jetzt belegt</small></div>
-      </div>
-      <p class="muted">Wählen Sie einen Tisch im Grundriss, um Details zu sehen und ihn zu bearbeiten.</p>`;
-    return;
-  }
-
-  panel.innerHTML = `
-    <div class="panel-head"><h3>Tisch ${esc(t.name)}</h3><button type="button" class="icon-btn" id="tp-close" aria-label="Auswahl aufheben">✕</button></div>
-    <form id="t-form" class="m-form">
-      <div class="row2">
-        <label>Name<input name="name" value="${esc(t.name)}" maxlength="20" required></label>
-        <label>Bereich<input name="area" value="${esc(t.area || '')}" maxlength="30" list="areas"></label>
-      </div>
-      <datalist id="areas">${[...new Set(S.tables.map((x) => x.area).filter(Boolean))].map((a) => `<option value="${esc(a)}">`).join('')}</datalist>
-      <div class="row2">
-        <label>Plätze<input type="number" name="seats" min="1" max="20" value="${t.seats}" required></label>
-        <label>Form<select name="shape">
-          <option value="round" ${t.shape === 'round' ? 'selected' : ''}>Rund</option>
-          <option value="rect" ${t.shape === 'rect' ? 'selected' : ''}>Eckig</option>
-        </select></label>
-      </div>
-      <div class="row2">
-        <label>Breite<input type="number" name="w" min="30" max="300" step="5" value="${t.w}"></label>
-        <label>Höhe<input type="number" name="h" min="30" max="300" step="5" value="${t.h}" ${t.shape === 'round' ? 'disabled' : ''}></label>
-      </div>
-      <div class="form-actions">
-        <button type="button" class="btn danger" id="t-delete">Löschen</button>
-        <span class="grow"></span>
-        <button type="submit" class="btn primary">Speichern</button>
-      </div>
-    </form>
-    <h4>Kommende Buchungen</h4>
-    <ul class="slots detail" id="t-bookings"><li class="muted">Lädt …</li></ul>
-    <button type="button" class="btn ghost small block" id="t-new">+ Buchung für ${esc(t.name)}</button>`;
-
-  const tf = $('#t-form');
-  tf.shape.addEventListener('change', () => (tf.h.disabled = tf.shape.value === 'round'));
-  $('#tp-close').addEventListener('click', () => {
-    S.selectedTableId = null;
-    renderAdminFloor();
-    renderTablePanel();
-  });
-  $('#t-new').addEventListener('click', () => openEdit(null, { tableId: t.id, date: dateStr() }));
-  tf.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fd = Object.fromEntries(new FormData(tf));
-    try {
-      const { table } = await call(`/api/admin/tables/${t.id}`, {
-        method: 'PUT',
-        body: { name: fd.name, area: fd.area, seats: Number(fd.seats), shape: fd.shape, w: Number(fd.w), ...(fd.h ? { h: Number(fd.h) } : {}) },
-      });
-      Object.assign(t, table);
-      toast(`Tisch ${t.name} gespeichert.`);
-      renderAdminFloor();
-      renderTablePanel();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  });
-  $('#t-delete').addEventListener('click', async () => {
-    if (!confirm(`Tisch ${t.name} wirklich löschen?`)) return;
-    try {
-      await call(`/api/admin/tables/${t.id}`, { method: 'DELETE' });
-      S.tables = S.tables.filter((x) => x.id !== t.id);
-      S.selectedTableId = null;
-      toast(`Tisch ${t.name} gelöscht.`);
-      renderAdminFloor();
-      renderTablePanel();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  });
-
-  const { bookings } = await call(`/api/admin/bookings?from=${dateStr()}&tableId=${t.id}`);
-  const list = $('#t-bookings');
-  if (!list) return;
-  list.innerHTML = bookings.length
-    ? bookings
-        .slice(0, 10)
-        .map(
-          (b) => `<li><button type="button" class="linkish" data-edit="${b.id}">
-            <span><b>${esc(formatDateShort(b.date))}</b> ${esc(b.start)}–${esc(b.end)}</span>
-            <span>${esc(b.firstName)} ${esc(b.lastName)} · ${b.guests} P.</span></button></li>`
-        )
-        .join('') + (bookings.length > 10 ? `<li class="muted">… und ${bookings.length - 10} weitere</li>` : '')
-    : '<li class="muted">Keine kommenden Buchungen.</li>';
-  S.panelBookings = bookings;
-}
-
-async function addTable() {
-  try {
-    const { table } = await call('/api/admin/tables', { method: 'POST', body: {} });
-    S.tables.push(table);
-    S.selectedTableId = table.id;
-    toast(`Tisch ${table.name} angelegt – zum Platzieren verschieben.`);
-    renderAdminFloor();
-    renderTablePanel();
-  } catch (err) {
-    toast(err.message, 'error');
-  }
-}
+let editor;
 
 // ------------------------------------------------------------ Buchung bearbeiten
 
@@ -347,7 +212,13 @@ function openEdit(booking, defaults = {}) {
     email: '',
     ...defaults,
   };
-  eForm.tableId.innerHTML = S.tables.map((t) => `<option value="${t.id}">${esc(t.name)} (${t.seats} P. · ${esc(t.area || '')})</option>`).join('');
+  const opt = (t) => `<option value="${t.id}">${esc(t.name)} (${t.seats} P. · ${esc(t.area || '')})</option>`;
+  eForm.tableId.innerHTML =
+    S.floors.length > 1
+      ? S.floors
+          .map((f) => `<optgroup label="${esc(f.name)}">${S.tables.filter((t) => t.floorId === f.id).map(opt).join('')}</optgroup>`)
+          .join('')
+      : S.tables.map(opt).join('');
   for (const k of ['tableId', 'date', 'start', 'end', 'guests', 'firstName', 'lastName', 'email']) eForm[k].value = b[k] ?? '';
   eForm.start.min = eForm.end.min = S.config.open;
   eForm.start.max = eForm.end.max = S.config.close;
@@ -374,7 +245,7 @@ function showEditError(msg) {
 }
 
 const findBooking = (id) =>
-  [...S.planBookings, ...S.listBookings, ...(S.panelBookings || [])].find((b) => b.id === id);
+  [...S.planBookings, ...S.listBookings].find((b) => b.id === id);
 
 // ------------------------------------------------------------ Events
 
@@ -395,6 +266,8 @@ function bindEvents() {
   });
 
   $('#logout').addEventListener('click', async () => {
+    if (editor.isDirty() && !confirm('Der Grundriss hat ungespeicherte Änderungen. Trotzdem abmelden und verwerfen?')) return;
+    editor.discardSilently();
     await call('/api/admin/logout', { method: 'POST' }).catch(() => {});
     showLogin();
   });
@@ -433,8 +306,6 @@ function bindEvents() {
     if (btn) openEdit(findBooking(btn.dataset.edit));
   });
 
-  // Tische
-  $('#add-table').addEventListener('click', addTable);
 
   // Bearbeiten-Dialog
   $('#edit-modal').addEventListener('click', (e) => {
@@ -478,6 +349,16 @@ async function init() {
   S.config = await api('/api/config');
   $('#restaurant-name').textContent = S.config.restaurant;
   $('#l-from').value = dateStr();
+  editor = createEditor({
+    api,
+    call,
+    toast,
+    openEdit,
+    onSaved: (tables, floors) => {
+      S.tables = tables;
+      S.floors = floors;
+    },
+  });
   bindEvents();
 
   if (S.token) {

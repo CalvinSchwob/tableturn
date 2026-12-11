@@ -13,6 +13,11 @@ export const CONFIG = {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+// Grundriss-Elemente (Reihenfolge = Zeichenreihenfolge von hinten nach vorne)
+export const ELEMENT_TYPES = ['terrace', 'room', 'service', 'stairs', 'bar', 'pillar', 'window', 'door', 'label'];
+export const LAYOUT_LIMITS = { minW: 400, maxW: 2400, minH: 300, maxH: 1600, maxElements: 300, maxTables: 200, maxFloors: 12 };
+export const TABLE_LIMITS = { minSize: 30, maxSize: 300, minSeats: 1, maxSeats: 20 };
+
 export class HttpError extends Error {
   constructor(status, message) {
     super(message);
@@ -51,7 +56,7 @@ const byDateTime = (a, b) => a.date.localeCompare(b.date) || a.start.localeCompa
 // ---------------------------------------------------------------- Demo-Daten
 
 function seedTables() {
-  const T = (n, shape, x, y, w, h, seats, area) => ({ id: `t${n}`, name: `T${n}`, shape, x, y, w, h, seats, area });
+  const T = (n, shape, x, y, w, h, seats, area, floorId = 'f1') => ({ id: `t${n}`, name: `T${n}`, floorId, shape, x, y, w, h, seats, area });
   return [
     // Fensterplätze (linke Wand)
     T(1, 'rect', 80, 90, 60, 60, 2, 'Fenster'),
@@ -78,6 +83,15 @@ function seedTables() {
     T(18, 'round', 800, 410, 70, 70, 4, 'Terrasse'),
     T(19, 'round', 920, 410, 70, 70, 4, 'Terrasse'),
     T(20, 'round', 860, 550, 90, 90, 6, 'Terrasse'),
+    // 1. Obergeschoss: Galerie + Dachterrasse
+    T(21, 'round', 235, 110, 70, 70, 4, 'Galerie', 'f2'),
+    T(22, 'round', 395, 110, 70, 70, 4, 'Galerie', 'f2'),
+    T(23, 'round', 235, 290, 70, 70, 4, 'Galerie', 'f2'),
+    T(24, 'round', 395, 290, 70, 70, 4, 'Galerie', 'f2'),
+    T(25, 'rect', 330, 470, 220, 60, 10, 'Galerie', 'f2'),
+    T(26, 'round', 800, 100, 56, 56, 2, 'Dachterrasse', 'f2'),
+    T(27, 'round', 920, 100, 56, 56, 2, 'Dachterrasse', 'f2'),
+    T(28, 'round', 860, 230, 70, 70, 4, 'Dachterrasse', 'f2'),
   ];
 }
 
@@ -124,10 +138,77 @@ function seedBookings() {
   add('t14', tomorrow, '12:00', '13:00', 'Tim', 'Koch', 2);
   add('t11', tomorrow, '19:00', '22:00', 'Lukas', 'Richter', 7);
   add('t8', inTwoDays, '19:00', '21:00', 'Emma', 'Wolf', 3);
+  add('t25', tomorrow, '19:00', '22:30', 'Nina', 'Lang', 9);
+  add('t22', today, '18:00', '20:00', 'Felix', 'Braun', 3);
   return list;
 }
 
-export const seedDb = () => ({ tables: seedTables(), bookings: seedBookings() });
+// Grundriss des Erdgeschosses (auch für die Umstellung älterer Datenbestände)
+export function seedLayout() {
+  let n = 0;
+  const E = (type, x, y, w, h, label = '') => ({ id: `e${++n}`, type, x, y, w, h, label });
+  return {
+    width: 1000,
+    height: 670,
+    elements: [
+      E('terrace', 730, 10, 260, 620, 'Terrasse'),
+      E('room', 10, 10, 700, 620, 'Gastraum'),
+      E('service', 540, 10, 170, 140, 'Küche'),
+      E('bar', 560, 185, 130, 40, 'Bar'),
+      E('service', 610, 560, 100, 70, 'WC'),
+      ...[55, 175, 295, 415, 535].map((y) => E('window', 6, y, 8, 70)),
+      E('door', 125, 624, 80, 12, '▲ Eingang'),
+      E('door', 704, 290, 32, 60),
+    ],
+  };
+}
+
+function seedFloors() {
+  const eg = seedLayout();
+  eg.elements.push({ id: 'e20', type: 'stairs', x: 20, y: 540, w: 90, h: 80, label: 'Treppe ▲' });
+  let n = 0;
+  const E = (type, x, y, w, h, label = '') => ({ id: `f2e${++n}`, type, x, y, w, h, label });
+  return [
+    { id: 'f1', name: 'Erdgeschoss', ...eg },
+    {
+      id: 'f2',
+      name: '1. Obergeschoss',
+      width: 1000,
+      height: 670,
+      elements: [
+        E('terrace', 730, 10, 260, 320, 'Dachterrasse'),
+        E('room', 10, 10, 700, 620, 'Galerie'),
+        E('service', 610, 560, 100, 70, 'WC'),
+        E('service', 540, 10, 170, 100, 'Lager'),
+        E('stairs', 20, 540, 90, 80, 'Treppe ▼'),
+        ...[55, 175, 295, 415].map((y) => E('window', 6, y, 8, 70)),
+        E('door', 704, 140, 32, 60),
+      ],
+    },
+  ];
+}
+
+export const seedDb = () => ({ floors: seedFloors(), tables: seedTables(), bookings: seedBookings() });
+
+/** Wandelt ältere Datenbestände (ein einzelner Grundriss) in Stockwerke um. */
+function migrate(db) {
+  let changed = false;
+  if (!Array.isArray(db.floors) || !db.floors.length) {
+    db.floors = [{ id: 'f1', name: 'Erdgeschoss', ...(db.layout || seedLayout()) }];
+    changed = true;
+  }
+  if ('layout' in db) {
+    delete db.layout;
+    changed = true;
+  }
+  for (const t of db.tables) {
+    if (!db.floors.some((f) => f.id === t.floorId)) {
+      t.floorId = db.floors[0].id;
+      changed = true;
+    }
+  }
+  return changed;
+}
 
 // ---------------------------------------------------------------- Validierung
 
@@ -210,13 +291,22 @@ function buildBooking(db, input, existing, isAdmin) {
   return booking;
 }
 
-function buildTable(db, input, existing) {
-  const t = existing ? { ...existing } : { id: 't' + hex(3) };
+const FIELD_NAMES = { x: 'X', y: 'Y', w: 'Breite', h: 'Höhe', seats: 'Plätze', width: 'Grundfläche Breite', height: 'Grundfläche Höhe' };
+
+function intIn(value, min, max, key) {
+  const v = Number(value);
+  if (value === null || value === '' || !Number.isFinite(v) || v < min || v > max) {
+    throw new HttpError(400, `Ungültiger Wert für „${FIELD_NAMES[key] || key}“ (${min}–${max}).`);
+  }
+  return Math.round(v);
+}
+
+// Prüft Felder eines Tisches (ohne Namens-Eindeutigkeit, das prüft der Aufrufer)
+function validateTable(input, existing, layout) {
+  const t = existing ? { ...existing } : { id: 't' + hex(3), shape: 'round', w: 70, h: 70, seats: 4, area: '' };
+  const { minSize, maxSize, minSeats, maxSeats } = TABLE_LIMITS;
   const num = (key, min, max) => {
-    if (input[key] === undefined) return;
-    const v = Number(input[key]);
-    if (!Number.isFinite(v) || v < min || v > max) throw new HttpError(400, `Ungültiger Wert für „${key}“ (${min}–${max}).`);
-    t[key] = Math.round(v);
+    if (input[key] !== undefined) t[key] = intIn(input[key], min, max, key);
   };
 
   if (input.name !== undefined) t.name = str(input.name).slice(0, 20);
@@ -225,18 +315,58 @@ function buildTable(db, input, existing) {
     if (!['round', 'rect'].includes(input.shape)) throw new HttpError(400, 'Ungültige Tischform.');
     t.shape = input.shape;
   }
-  num('x', 0, 1000);
-  num('y', 0, 660);
-  num('w', 30, 300);
-  num('h', 30, 300);
-  num('seats', 1, 20);
+  num('x', 0, layout.width);
+  num('y', 0, layout.height);
+  num('w', minSize, maxSize);
+  num('h', minSize, maxSize);
+  num('seats', minSeats, maxSeats);
 
-  if (!t.name) throw new HttpError(400, 'Bitte einen Tischnamen angeben.');
+  if (!t.name) throw new HttpError(400, 'Bitte für jeden Tisch einen Namen angeben.');
+  if (t.x === undefined || t.y === undefined) throw new HttpError(400, `Tisch ${t.name}: Position fehlt.`);
+  if (t.shape === 'round') t.h = t.w;
+  return t;
+}
+
+function buildTable(db, input, existing) {
+  const floor = db.floors.find((f) => f.id === (input.floorId ?? existing?.floorId)) || db.floors[0];
+  const t = validateTable(input, existing, floor);
+  t.floorId = floor.id;
   if (db.tables.some((x) => x.id !== t.id && x.name.toLowerCase() === t.name.toLowerCase())) {
     throw new HttpError(409, `Es gibt bereits einen Tisch mit dem Namen ${t.name}.`);
   }
-  if (t.shape === 'round') t.h = t.w;
   return t;
+}
+
+const ID_RE = /^[\w-]{1,24}$/;
+
+// ids: über alle Stockwerke gemeinsam genutzte Menge, damit Element-IDs eindeutig bleiben
+function validateFloor(input, ids) {
+  if (!input || typeof input !== 'object') throw new HttpError(400, 'Ungültiges Stockwerk.');
+  const L = LAYOUT_LIMITS;
+  if (typeof input.id !== 'string' || !ID_RE.test(input.id)) throw new HttpError(400, 'Ungültige Stockwerk-ID.');
+  const name = str(input.name).slice(0, 30);
+  if (!name) throw new HttpError(400, 'Bitte jedem Stockwerk einen Namen geben.');
+  const width = intIn(input.width, L.minW, L.maxW, 'width');
+  const height = intIn(input.height, L.minH, L.maxH, 'height');
+  if (!Array.isArray(input.elements) || input.elements.length > L.maxElements) {
+    throw new HttpError(400, `${name}: ungültige Grundriss-Elemente (max. ${L.maxElements}).`);
+  }
+  const elements = input.elements.map((e) => {
+    if (!e || !ELEMENT_TYPES.includes(e.type)) throw new HttpError(400, 'Unbekannter Typ eines Grundriss-Elements.');
+    let id = typeof e.id === 'string' && ID_RE.test(e.id) ? e.id : '';
+    while (!id || ids.has(id)) id = 'e' + hex(4);
+    ids.add(id);
+    return {
+      id,
+      type: e.type,
+      x: intIn(e.x, -L.maxW, width, 'x'),
+      y: intIn(e.y, -L.maxH, height, 'y'),
+      w: intIn(e.w, 2, L.maxW, 'w'),
+      h: intIn(e.h, 2, L.maxH, 'h'),
+      label: str(e.label).slice(0, 40),
+    };
+  });
+  return { id: input.id, name, width, height, elements };
 }
 
 // Öffentliche Sicht auf eine Buchung: nur Zeiten, keine personenbezogenen Daten
@@ -252,10 +382,13 @@ const publicSlot = (b) => ({ start: b.start, end: b.end });
  * @returns {{status:number, data:object, changed:boolean}}
  */
 export function handleApi(db, req, auth) {
+  // Ältere Datenbestände (ohne Grundriss bzw. ohne Stockwerke) automatisch umstellen
+  const migrated = migrate(db);
   try {
-    return route(db, req, auth);
+    const result = route(db, req, auth);
+    return { ...result, changed: result.changed || migrated };
   } catch (err) {
-    if (err instanceof HttpError) return { status: err.status, data: { error: err.message }, changed: false };
+    if (err instanceof HttpError) return { status: err.status, data: { error: err.message }, changed: migrated };
     throw err;
   }
 }
@@ -271,7 +404,7 @@ function route(db, { method, path: p, query: q, body = {}, token }, auth) {
   }
 
   if (method === 'GET' && p === '/api/tables') {
-    return ok({ tables: db.tables });
+    return ok({ tables: db.tables, floors: db.floors });
   }
 
   if (method === 'GET' && p === '/api/availability') {
@@ -354,6 +487,76 @@ function route(db, { method, path: p, query: q, body = {}, token }, auth) {
         db.bookings.splice(idx, 1);
         return ok({ ok: true }, 200, true);
       }
+    }
+
+    // Kompletten Grundriss (alle Stockwerke + Tische) in einem Schritt speichern
+    if (method === 'PUT' && p === '/api/admin/floorplan') {
+      if (!Array.isArray(body.floors) || !body.floors.length || body.floors.length > LAYOUT_LIMITS.maxFloors) {
+        throw new HttpError(400, `Es muss mindestens ein Stockwerk geben (max. ${LAYOUT_LIMITS.maxFloors}).`);
+      }
+      const elementIds = new Set();
+      const floors = body.floors.map((f) => validateFloor(f, elementIds));
+      const floorById = new Map();
+      const floorNames = new Set();
+      for (const f of floors) {
+        if (floorById.has(f.id)) throw new HttpError(400, `Stockwerk ${f.name} ist doppelt vorhanden.`);
+        if (floorNames.has(f.name.toLowerCase())) throw new HttpError(409, `Der Stockwerksname „${f.name}“ ist doppelt vergeben.`);
+        floorById.set(f.id, f);
+        floorNames.add(f.name.toLowerCase());
+      }
+      if (!Array.isArray(body.tables) || body.tables.length > LAYOUT_LIMITS.maxTables) {
+        throw new HttpError(400, 'Ungültige Tischliste.');
+      }
+      const byId = new Map(db.tables.map((t) => [t.id, t]));
+      const kept = new Set();
+      const names = new Set();
+      const tables = body.tables.map((input) => {
+        if (!input || typeof input !== 'object') throw new HttpError(400, 'Ungültige Tischdaten.');
+        const existing = byId.get(input.id);
+        if (existing && kept.has(existing.id)) throw new HttpError(400, `Tisch ${existing.name} ist doppelt vorhanden.`);
+        const floor = floorById.get(input.floorId ?? existing?.floorId);
+        if (!floor) throw new HttpError(400, `Tisch ${str(input.name) || existing?.name || ''}: Stockwerk fehlt oder existiert nicht.`);
+        let t;
+        try {
+          t = validateTable(input, existing || null, floor);
+        } catch (err) {
+          const name = str(input.name) || existing?.name;
+          if (err instanceof HttpError && name) throw new HttpError(err.status, `Tisch ${name} (${floor.name}): ${err.message}`);
+          throw err;
+        }
+        t.floorId = floor.id;
+        if (!existing) while (byId.has(t.id) || kept.has(t.id)) t.id = 't' + hex(3);
+        kept.add(t.id);
+        const key = t.name.toLowerCase();
+        if (names.has(key)) throw new HttpError(409, `Der Tischname ${t.name} ist doppelt vergeben.`);
+        names.add(key);
+        return t;
+      });
+
+      const today = dateStr(new Date());
+      const blocked = db.tables
+        .filter((t) => !kept.has(t.id))
+        .map((t) => ({ t, n: db.bookings.filter((b) => b.tableId === t.id && b.date >= today).length }))
+        .filter((x) => x.n);
+      if (blocked.length) {
+        throw new HttpError(
+          409,
+          `Nicht gespeichert: ${blocked.map((x) => `Tisch ${x.t.name} (${x.n} Buchung${x.n > 1 ? 'en' : ''})`).join(', ')} ` +
+            `${blocked.length > 1 ? 'haben' : 'hat'} noch kommende Buchungen. Bitte diese zuerst auf einen anderen Tisch verschieben oder löschen.`
+        );
+      }
+
+      db.floors = floors;
+      db.tables = tables;
+      db.bookings = db.bookings.filter((b) => kept.has(b.tableId));
+
+      const warnings = db.bookings
+        .filter((b) => b.date >= today)
+        .map((b) => ({ b, t: tables.find((t) => t.id === b.tableId) }))
+        .filter(({ b, t }) => b.guests > t.seats)
+        .sort((a, c) => byDateTime(a.b, c.b))
+        .map(({ b, t }) => `${b.date} ${b.start} Uhr: ${b.guests} Personen an Tisch ${t.name} (nur ${t.seats} Plätze)`);
+      return ok({ floors, tables, warnings }, 200, true);
     }
 
     if (method === 'POST' && p === '/api/admin/tables') {
