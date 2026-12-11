@@ -536,6 +536,7 @@ table.data .actions { text-align: right; }
 .ol-line.warn .ol-name { color: var(--busy-dark); }
 .ol-sum, .ol-head span:last-child, .cart-total b { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pass-order .ol-line, .e-order .ol-line { grid-template-columns: 2.2rem 1fr auto; }
+.e-order .ol-line:has(.qty) { grid-template-columns: 4.8rem 1fr auto; }
 .pill-btn { cursor: pointer; font: inherit; font-size: .72rem; font-weight: 600; }
 .pill-btn:hover { border-color: var(--accent); }
 .cart-total { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid var(--line); padding-top: .45rem; font-size: .85rem; color: var(--muted); }
@@ -548,7 +549,8 @@ table.data .actions { text-align: right; }
 .g-order { font-size: .72rem; font-weight: 700; background: #fff; border-radius: 99px; padding: 0 .35rem; margin-left: .2rem; }
 .pill { display: inline-block; font-size: .72rem; font-weight: 600; padding: .05rem .45rem; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); white-space: nowrap; color: var(--text); }
 .pill-off { background: #fde8e6; border-color: #f4c3bf; color: var(--busy-dark); }
-.e-order { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .8rem; display: grid; gap: .4rem; background: var(--bg); }
+.e-order { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .8rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; background: var(--bg); }
+.e-order select, .e-order textarea { min-width: 0; }
 .k-note { margin: .2rem 0 0; font-size: .84rem; background: #fff8e6; border: 1px solid #f3dfa6; border-radius: 7px; padding: .3rem .5rem; }
 
 /* Speisekarte pflegen */
