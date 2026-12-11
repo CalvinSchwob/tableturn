@@ -117,7 +117,9 @@ npm run reset        # Datenbank mit Demo-Daten neu erzeugen
 - **Grundriss-Editor** (im Admin-Tool) – für Umstellungen und bauliche Veränderungen:
   - *Tische & Stühle*: Tische hinzufügen, verschieben, Größe/Form ändern, Stühle per +/− anpassen, duplizieren, löschen. Überschneidende Tische werden markiert.
   - *Stockwerke*: beliebig viele Etagen anlegen, umbenennen, sortieren, löschen oder den Grundriss einer Etage kopieren; Tische lassen sich auf ein anderes Stockwerk umziehen.
-  - *Grundriss & Räume*: Räume, Außenbereiche, Küche/Service, Treppen, Theke, Fenster, Türen/Durchgänge, Säulen und Beschriftungen anlegen, verschieben und skalieren; Grundfläche je Stockwerk anpassen.
+  - *Grundriss & Räume*: Räume, Außenbereiche, Küche/Service, Treppen, Theke, Fenster, Türen/Durchgänge, Säulen und Beschriftungen anlegen, verschieben, skalieren und drehen; Grundfläche je Stockwerk anpassen.
+  - *Nicht rechteckige Räume*: Räume, Außenbereiche, Küche/Service und Theke per Vorlage (L-, U-, T-Form, abgeschrägte Ecken) oder frei über Eckpunkte formen – Eckpunkte ziehen, mit ＋ auf einer Kante einfügen, per Doppelklick/Entf entfernen; Spiegeln und Drehen.
+  - *Tischformen*: rund, oval, eckig, L-, U- und T-Form (Schenkelbreite und Ausrichtung einstellbar) sowie freie Form mit eigenen Eckpunkten. Stühle werden automatisch entlang der Tischkanten verteilt, Überschneidungen werden markiert.
   - Änderungen sind ein Entwurf mit Rückgängig/Wiederholen und werden erst mit „Speichern“ übernommen. Tische (und Stockwerke) mit kommenden Buchungen können nicht gelöscht werden; reicht die Platzzahl für bestehende Buchungen nicht mehr, gibt es eine Warnung. Demo-Passwort `admin` (über `ADMIN_PASSWORD` änderbar, Port über `PORT`).
 
 ## GitHub Pages (Demo-Modus)

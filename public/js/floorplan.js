@@ -2,6 +2,7 @@
 // Der Grundriss ist datengetrieben (layout.elements) und im Admin-Editor bearbeitbar.
 
 import { ELEMENT_TYPES } from './core.js';
+import { POLY_ELEMENT_TYPES, tableOutline, isPolyTable, polygonChairs, ovalChairs, offsetPoints, labelPoint } from './shapes.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -40,12 +41,27 @@ export function toSvgPoint(svg, ev) {
 
 // ---------------------------------------------------------------- Grundriss-Elemente
 
-export function drawElement(parent, e, { editing = false } = {}) {
+const pointsAttr = (pts) => pts.map(([x, y]) => `${x},${y}`).join(' ');
+
+export function drawElement(parent, e, { editing = false, avoid = [] } = {}) {
   const g = svgEl('g', { class: `el el-${e.type}`, 'data-el-id': e.id }, parent);
-  const rect = (cls, extra = {}) => svgEl('rect', { x: e.x, y: e.y, width: e.w, height: e.h, class: cls, ...extra }, g);
   const cx = e.x + e.w / 2;
   const cy = e.y + e.h / 2;
 
+  // Nicht rechteckige Räume/Bereiche als Vieleck
+  if (POLY_ELEMENT_TYPES.includes(e.type) && Array.isArray(e.points)) {
+    const abs = offsetPoints(e.points, e.x, e.y);
+    const cls = { room: 'wall', terrace: 'terrace', service: 'service', bar: 'bar' }[e.type];
+    svgEl('polygon', { points: pointsAttr(abs), class: `${cls} shape`, 'stroke-linejoin': e.type === 'terrace' ? 'round' : 'miter' }, g);
+    if (e.label) {
+      const top = e.type === 'room' || e.type === 'terrace';
+      const [lx, ly] = labelPoint(abs, { top, clearance: 22, avoid, halfWidth: e.label.length * 5 + 8 });
+      text(g, lx, ly + 5, e.label, e.type === 'bar' ? 'label light' : 'label');
+    }
+    return g;
+  }
+
+  const rect = (cls, extra = {}) => svgEl('rect', { x: e.x, y: e.y, width: e.w, height: e.h, class: cls, ...extra }, g);
   switch (e.type) {
     case 'room':
       rect('wall', { rx: 4 });
@@ -102,7 +118,9 @@ export function drawLayout(parent, layout, opts = {}) {
   const sorted = layout.elements
     .map((e, i) => [e, i])
     .sort((a, b) => ELEMENT_TYPES.indexOf(a[0].type) - ELEMENT_TYPES.indexOf(b[0].type) || a[1] - b[1]);
-  for (const [e] of sorted) drawElement(g, e, opts);
+  // Flächen, die eine Raumbeschriftung nicht verdecken soll
+  const avoid = layout.elements.filter((e) => ['service', 'bar', 'stairs'].includes(e.type));
+  for (const [e] of sorted) drawElement(g, e, { ...opts, avoid: avoid.filter((a) => a !== e) });
   return g;
 }
 
@@ -112,6 +130,8 @@ export function drawLayout(parent, layout, opts = {}) {
 export function chairPositions(t) {
   const pos = [];
   const n = t.seats;
+  if (isPolyTable(t)) return polygonChairs(offsetPoints(tableOutline(t), -t.w / 2, -t.h / 2), n);
+  if (t.shape === 'oval') return ovalChairs(t.w / 2, t.h / 2, n);
   if (t.shape === 'round') {
     const r = t.w / 2 + 13;
     for (let i = 0; i < n; i++) {
@@ -143,11 +163,17 @@ export function drawTable(parent, t, st = {}) {
   for (const [x, y, rot] of chairPositions(t)) {
     svgEl('rect', { x: -10, y: -6, width: 20, height: 12, rx: 4, class: 'chair', transform: `translate(${x},${y}) rotate(${rot})` }, g);
   }
+  let [lx, ly] = [0, 0];
   if (t.shape === 'round') svgEl('circle', { r: t.w / 2, class: 'top' }, g);
-  else svgEl('rect', { x: -t.w / 2, y: -t.h / 2, width: t.w, height: t.h, rx: 8, class: 'top' }, g);
+  else if (t.shape === 'oval') svgEl('ellipse', { rx: t.w / 2, ry: t.h / 2, class: 'top' }, g);
+  else if (isPolyTable(t)) {
+    const pts = offsetPoints(tableOutline(t), -t.w / 2, -t.h / 2);
+    svgEl('polygon', { points: pointsAttr(pts), class: 'top', 'stroke-linejoin': 'round' }, g);
+    [lx, ly] = labelPoint(pts);
+  } else svgEl('rect', { x: -t.w / 2, y: -t.h / 2, width: t.w, height: t.h, rx: 8, class: 'top' }, g);
 
-  text(g, 0, -5, t.name, 'tname');
-  text(g, 0, 12, `${t.seats} P.`, 'tseats');
+  text(g, lx, ly - 5, t.name, 'tname');
+  text(g, lx, ly + 12, `${t.seats} P.`, 'tseats');
   return g;
 }
 
