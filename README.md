@@ -139,6 +139,20 @@ npm run reset        # Datenbank mit Demo-Daten neu erzeugen
   - *Online-Reservierung*: an/aus, Zeitraster (15/30/60 Min.), wählbare Aufenthaltsdauern und Standarddauer, buchbar im Voraus (Tage), Mindestvorlauf, max. Personen pro Online-Buchung (größere Gruppen werden auf die Telefonnummer verwiesen), Hinweistext für Gäste.
   - *Vorbestellung*: an/aus und Vorbereitungszeit der Küche (Richtwert im Reiter „Küche“).
   - Name, Logo und Farben bleiben im Reiter „Design“. Nicht unterstützt: Öffnungszeiten über Mitternacht.
+- **Auswertung** (im Admin-Tool, Reiter „Auswertung“) – BI-Dashboard für das Restaurant:
+  - *Filter*: Zeitraum (letzte 7/30/90 Tage, dieser/letzter Monat, nächste 14 Tage = bereits gebucht, frei wählbar) und Stockwerk.
+  - *Kennzahlen* mit Vergleich zur Vorperiode gleicher Länge (▲▼, bei Quoten in Prozentpunkten): Umsatz, Buchungen, Gäste, Tischauslastung, Sitzplatzauslastung, Umsatz je verfügbarer Platzstunde (RevPASH), Ø Bon je Vorbestellung, Ø Umsatz je Gast, Vorbestellquote, Ø Personen je Buchung, Ø Aufenthalt, Online-Anteil.
+  - *Diagramme*: Verlauf je Tag (ab 63 Tagen je Kalenderwoche) für Umsatz, Buchungen, Gäste, Auslastung oder Ø Bon; Heatmap Tischauslastung nach Wochentag × Uhrzeit; Top 10 Gerichte; Kennzahlen je Tisch (sortierbar); Verteilung nach Gruppengröße und Buchungsvorlauf. Werte stehen als Tooltip an jedem Balken bzw. jeder Zelle.
+  - *Eigene Auswertung (Pivot)*: eine Kennzahl nach bis zu zwei Merkmalen aufteilen – Tag, Kalenderwoche, Monat, Wochentag, Uhrzeit, Tisch, Stockwerk, Bereich, Gruppengröße, Herkunft (online/Personal), mit/ohne Vorbestellung, Buchungsvorlauf, Speisen/Getränke, Kategorie, Gericht. Als Tabelle mit Summen und Farbschattierung oder als Balken, CSV-Export (Excel-tauglich), sechs Vorlagen, eigene Berichte speichern.
+  - Definitionen: *Umsatz* = vorbestellte Speisen & Getränke zum Preis bei Bestellung (Verzehr vor Ort ohne Kassenanbindung fehlt). *Tischauslastung* = belegte Tischminuten ÷ Öffnungsminuten aller Tische (nach den aktuellen Öffnungszeiten, Ruhetage zählen nicht). *Sitzplatzauslastung* = Gäste × Minuten ÷ Plätze × Öffnungsminuten. *RevPASH* = Umsatz ÷ verfügbare Platzstunden. *Herkunft* wird seit dieser Version je Buchung gespeichert (ältere Buchungen zählen als online).
+  - Berechnet wird im Browser (`public/js/metrics.js`), eigene Berichte liegen im `localStorage` des Browsers. Das Demo-Restaurant enthält dafür Beispielbuchungen der letzten 10 Wochen.
+- **Plattform-Verwaltung** `http://localhost:3000/platform` – für tableturn als Anbieter (mehrere Restaurants = Firmen auf einer Installation):
+  - *Firmenliste* mit Status, Kontakt, Tischen/Plätzen, kommenden/allen Buchungen, letzter Buchung; Suche.
+  - *Firma anlegen*: Name, optional Kürzel (sonst aus dem Namen), E-Mail, Telefon. Das Restaurant startet mit Beispiel-Grundriss, leerer Speisekarte und einem zufälligen Startpasswort, das nur einmal angezeigt wird (gespeichert wird nur der Hash) – zusammen mit den Links. Bei der ersten Anmeldung muss das Restaurant ein eigenes Passwort festlegen.
+  - *Verwalten*: Name und Kontakt ändern, Passwort zurücksetzen (meldet alle Geräte ab), sperren/freischalten (Buchungsseite und Admin-Panel sind dann gesperrt), löschen (Bestätigung durch Eingabe des Kürzels).
+  - *Support-Zugriff*: öffnet das Admin-Panel der Firma in einem neuen Tab – Buchungen anlegen/ändern, Speisekarte, Grundriss, Design und Einstellungen wie das Restaurant selbst, auch bei gesperrten Firmen. Ein Banner kennzeichnet den Zugriff; das Restaurant-Passwort lässt sich darüber nicht ändern.
+  - Jede Firma hat ein eigenes Kürzel in der URL: Buchungsseite `/?r=kuerzel`, Admin-Panel `/admin?r=kuerzel`. Ohne `?r=` wird die erste Firma (Demo-Restaurant `zur-demo`) verwendet, bestehende Links funktionieren also weiter. Ein alter Datenbestand (`data/db.json` ohne Firmen) wird beim Start automatisch zur Firma `zur-demo` mit dem bisherigen Admin-Passwort.
+  - Passwörter: Plattform `platform` (über `PLATFORM_PASSWORD` setzen), Demo-Restaurant `admin` (über `ADMIN_PASSWORD`, gilt nur beim Anlegen der Datenbank). Passwörter werden mit scrypt gehasht; nach 10 Fehlversuchen pro IP sind Anmeldungen 15 Minuten gesperrt. Im Demo-Modus (GitHub Pages) gibt es keinen echten Passwortschutz – alle Daten liegen im Browser.
 
 ## GitHub Pages (Demo-Modus)
 
@@ -148,3 +162,4 @@ Einrichtung (einmalig): **Settings → Pages → Build and deployment → Source
 
 - Buchungsansicht: `https://<user>.github.io/tableturn/`
 - Admin-Tool: `https://<user>.github.io/tableturn/admin.html` (Demo-Passwort `admin`)
+- Plattform-Verwaltung: `https://<user>.github.io/tableturn/platform.html` (Demo-Passwort `platform`)

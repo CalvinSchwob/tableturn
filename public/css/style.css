@@ -646,3 +646,54 @@ table.data.st-hours th { text-align: left; font-weight: 600; width: 7rem; text-t
 .st-range { display: flex; align-items: center; gap: .4rem; }
 .st-range input[type='time'] { width: 8.2rem; min-width: 0; }
 .st-range .icon-btn { width: 1.8rem; height: 1.8rem; font-size: .8rem; }
+
+/* ---------- Plattform-Verwaltung & Support-Zugriff ---------- */
+.support-banner { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .6rem 1.2rem; background: #fff3d6; border-bottom: 2px solid #e0b040; color: #5c4300; font-size: .9rem; }
+.support-banner .btn { margin-left: auto; }
+.platform-actions { border-top: 1px solid var(--line); margin-top: 1.2rem; padding-top: .4rem; }
+.platform-actions h3 { margin: .4rem 0; font-size: 1rem; }
+.form-actions.wrap { flex-wrap: wrap; }
+.copy-row { display: flex; gap: .5rem; }
+.copy-row input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; }
+#tenant-rows tr { cursor: pointer; }
+
+/* ---------- Auswertung (BI-Dashboard) ---------- */
+.mx-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: .6rem; margin-bottom: .4rem; }
+.mx-kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .7rem .8rem; display: grid; gap: .15rem; }
+.mx-kpi span { font-size: .75rem; color: var(--muted); }
+.mx-kpi b { font-size: 1.35rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.mx-delta { font-size: .75rem; color: var(--muted); }
+.mx-caveat { margin: 0 0 1rem; }
+.mx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.mx-grid > .card, .mx-grid + .card { margin: 0; }
+.mx-wide { grid-column: 1 / -1; }
+.mx-grid h3, .mx-head h3 { margin: 0 0 .7rem; font-size: 1rem; }
+.mx-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.mx-cols { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 2px; align-items: end; height: 180px; border-bottom: 1px solid var(--line); padding-top: 1.2rem; }
+.mx-col { height: 100%; display: flex; align-items: flex-end; cursor: default; }
+.mx-col i { display: block; width: 100%; max-width: 28px; margin: 0 auto; background: #257de0; border-radius: 4px 4px 0 0; min-height: 0; }
+.mx-col:hover i { background: #1b64be; }
+.mx-max { position: absolute; top: 0; left: 0; font-size: .72rem; color: var(--muted); }
+.mx-xlabels { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); font-size: .68rem; color: var(--muted); margin-top: .25rem; }
+.mx-xlabels span { white-space: nowrap; overflow: visible; }
+.mx-hbars { display: grid; gap: .35rem; }
+.mx-hbar { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) auto; gap: .6rem; align-items: center; font-size: .85rem; }
+.mx-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-track { height: 14px; }
+.mx-track i { display: block; height: 100%; background: #257de0; border-radius: 0 4px 4px 0; }
+.mx-v { font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+table.data.mx-pivot td { font-variant-numeric: tabular-nums; text-align: right; }
+table.data.mx-pivot tbody th, table.data.mx-pivot tfoot th { text-align: left; font-weight: 600; text-transform: none; letter-spacing: normal; font-size: .85rem; color: var(--text); border-bottom: 1px solid var(--line); }
+table.data.mx-pivot.compact td { padding: .35rem .2rem; text-align: center; font-size: .72rem; border: 1px solid var(--card); }
+table.data.mx-pivot.compact th { padding: .3rem .2rem; text-align: center; }
+table.data.mx-pivot tr:hover td { filter: brightness(.97); }
+.mx-sort { all: unset; cursor: pointer; }
+.mx-sort:focus-visible { outline: 2px solid var(--accent); }
+.mx-inline { display: inline-block; width: 60px; height: 8px; background: var(--bg); border-radius: 4px; margin-right: .4rem; vertical-align: middle; }
+.mx-inline i { display: block; height: 100%; background: #257de0; border-radius: 4px; }
+.mx-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: .72rem; margin-top: .5rem; }
+.mx-legend i { width: 22px; height: 10px; display: inline-block; }
+.mx-legend span { margin: 0 .3rem; }
+.mx-legend small { flex-basis: 100%; }
+#pv-out { margin-top: .8rem; }
+@media (max-width: 900px) { .mx-grid { grid-template-columns: minmax(0, 1fr); } }

@@ -8,13 +8,20 @@
 </head>
 <body class="admin">
   <header class="topbar">
-    <a class="brand" href="admin.html"><span class="logo">◎</span>tableturn <span class="badge">Admin</span></a>
+    <a class="brand" href="admin.html" id="admin-home"><span class="logo">◎</span>tableturn <span class="badge">Admin</span></a>
     <span class="restaurant" id="restaurant-name"></span>
     <nav>
-      <a href="./" target="_blank" rel="noopener">Buchungsansicht ↗</a>
+      <a href="./" id="booking-link" target="_blank" rel="noopener">Buchungsansicht ↗</a>
+      <button type="button" id="change-pw" class="btn ghost small" hidden>Passwort ändern</button>
       <button type="button" id="logout" class="btn ghost small" hidden>Abmelden</button>
     </nav>
   </header>
+
+  <!-- Support-Zugriff: tableturn arbeitet im Admin-Panel einer Firma -->
+  <div class="support-banner" id="support-banner" hidden>
+    <strong>Support-Zugriff</strong> durch die tableturn-Plattform auf <b id="support-name"></b> – alle Änderungen wirken sofort beim Restaurant.
+    <button type="button" class="btn ghost small" id="support-end">Support-Zugriff beenden</button>
+  </div>
 
   <main class="container">
     <section id="login-view" class="card login" hidden>
@@ -23,7 +30,7 @@
         <label>Passwort<input type="password" name="password" required autocomplete="current-password"></label>
         <div class="form-error" id="login-error" hidden></div>
         <button class="btn primary block" type="submit">Anmelden</button>
-        <p class="muted small">Demo-Passwort: <code>admin</code> (änderbar über die Umgebungsvariable <code>ADMIN_PASSWORD</code>)</p>
+        <p class="muted small" id="login-hint">Demo-Restaurant: Passwort <code>admin</code>. Neue Restaurants erhalten ihr Startpasswort von tableturn.</p>
       </form>
     </section>
 
@@ -32,6 +39,7 @@
         <button type="button" class="tab active" data-tab="plan">Belegungsplan</button>
         <button type="button" class="tab" data-tab="list">Alle Buchungen</button>
         <button type="button" class="tab" data-tab="kitchen">Küche</button>
+        <button type="button" class="tab" data-tab="stats">Auswertung</button>
         <button type="button" class="tab" data-tab="menu">Speisekarte <i class="dirty-dot" id="tab-menu-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
         <button type="button" class="tab" data-tab="tables">Grundriss-Editor <i class="dirty-dot" id="tab-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
         <button type="button" class="tab" data-tab="design">Design <i class="dirty-dot" id="tab-design-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
@@ -105,6 +113,54 @@
       </div>
 
       <!-- Speisekarte -->
+      <!-- Auswertung: Dashboard + freie Auswertung (js/metrics-admin.js, Berechnung in js/metrics.js) -->
+      <div class="tab-panel" id="tab-stats" hidden>
+        <div class="card controls">
+          <label>Zeitraum<select id="mx-range">
+            <option value="7">Letzte 7 Tage</option>
+            <option value="30" selected>Letzte 30 Tage</option>
+            <option value="90">Letzte 90 Tage</option>
+            <option value="month">Dieser Monat</option>
+            <option value="lastmonth">Letzter Monat</option>
+            <option value="next14">Nächste 14 Tage (gebucht)</option>
+            <option value="custom">Benutzerdefiniert</option>
+          </select></label>
+          <label>Von<input type="date" id="mx-from"></label>
+          <label>Bis<input type="date" id="mx-to"></label>
+          <label>Stockwerk<select id="mx-floor"></select></label>
+          <div class="summary muted small" id="mx-note"></div>
+        </div>
+        <div class="mx-kpis" id="mx-kpis"></div>
+        <p class="muted small mx-caveat">Umsatz = vorbestellte Speisen &amp; Getränke (Preis zum Bestellzeitpunkt); Verzehr vor Ort ohne Vorbestellung ist nicht enthalten. Auslastung bezieht sich auf die aktuell eingestellten Öffnungszeiten. ▲▼ = Veränderung zur Vorperiode gleicher Länge.</p>
+        <div class="mx-grid">
+          <section class="card mx-wide">
+            <header class="mx-head"><h3>Verlauf</h3><select id="mx-trend-measure" aria-label="Kennzahl im Verlauf"></select></header>
+            <div id="mx-trend"></div>
+          </section>
+          <section class="card"><h3>Tischauslastung nach Wochentag und Uhrzeit</h3><div id="mx-heat"></div></section>
+          <section class="card"><h3>Top 10 Gerichte nach Umsatz</h3><div id="mx-top"></div></section>
+          <section class="card mx-wide"><h3>Kennzahlen je Tisch</h3><div id="mx-tables"></div></section>
+          <section class="card"><h3>Buchungen nach Gruppengröße</h3><div id="mx-groups"></div></section>
+          <section class="card"><h3>Buchungen nach Vorlauf</h3><div id="mx-lead"></div></section>
+        </div>
+        <section class="card">
+          <h3>Eigene Auswertung</h3>
+          <p class="muted small">Kennzahl wählen und nach bis zu zwei Merkmalen aufteilen. Zeitraum und Stockwerk von oben gelten auch hier.</p>
+          <div class="controls">
+            <label>Bericht<select id="pv-saved"></select></label>
+            <label>Kennzahl<select id="pv-measure"></select></label>
+            <label>Zeilen<select id="pv-rows"></select></label>
+            <label>Spalten<select id="pv-cols"></select></label>
+            <label>Darstellung<select id="pv-view"><option value="table">Tabelle</option><option value="bar">Balken</option></select></label>
+            <span class="grow"></span>
+            <button type="button" class="btn ghost" id="pv-save">Bericht speichern</button>
+            <button type="button" class="btn danger" id="pv-delete" hidden>Löschen</button>
+            <button type="button" class="btn ghost" id="pv-csv">CSV-Export</button>
+          </div>
+          <div id="pv-out"></div>
+        </section>
+      </div>
+
       <div class="tab-panel" id="tab-menu" hidden>
         <div class="tables-layout menu-admin">
           <div class="card">
@@ -254,6 +310,23 @@
   </div>
 
   <div class="toast" id="toast" hidden></div>
+
+  <!-- Passwort ändern (nach Anlage/Reset durch tableturn Pflicht) -->
+  <div class="modal-backdrop" id="pw-modal" hidden>
+    <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="pw-title">
+      <header class="modal-head">
+        <div><h2 id="pw-title">Passwort ändern</h2><p class="muted" id="pw-sub"></p></div>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen" id="pw-close">✕</button>
+      </header>
+      <form class="modal-body m-form" id="pw-form" novalidate>
+        <label>Aktuelles Passwort<input type="password" name="current" required autocomplete="current-password"></label>
+        <label>Neues Passwort<input type="password" name="next" required minlength="8" autocomplete="new-password"><small class="muted">mindestens 8 Zeichen</small></label>
+        <label>Neues Passwort wiederholen<input type="password" name="repeat" required minlength="8" autocomplete="new-password"></label>
+        <div class="form-error" id="pw-error" hidden></div>
+        <div class="form-actions"><span class="grow"></span><button class="btn primary" type="submit">Passwort speichern</button></div>
+      </form>
+    </div>
+  </div>
 
   <script type="module" src="js/admin.js"></script>
 </body>

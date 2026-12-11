@@ -190,7 +190,8 @@ function seedFloors() {
   ];
 }
 
-export function seedDb() {
+/** Demo-Restaurant mit Grundriss, Tischen, Speisekarte und Beispielbuchungen. */
+function seedRestaurant() {
   const now = new Date();
   const menu = seedMenu(dateStr(now), dateStr(addDays(now, 1)));
   const bookings = seedBookings();
@@ -207,7 +208,155 @@ export function seedDb() {
     if (!o || b.start < '17:00') continue;
     b.order = buildOrder(menu, { items: o.items.map(([itemId, qty]) => ({ itemId, qty })), note: o.note }, b.date, b.start, { checkOffer: false });
   }
-  return { floors: seedFloors(), tables: seedTables(), bookings, menu, settings: normalizeSettings({}) };
+  const tables = seedTables();
+  bookings.push(...seedHistory(tables, menu));
+  return { floors: seedFloors(), tables, bookings, menu, settings: normalizeSettings({}) };
+}
+
+/**
+ * Vergangene Demo-Buchungen der letzten 10 Wochen (mit Vorbestellungen), damit die Auswertung
+ * etwas zeigt. Zufall mit festem Startwert: bei jedem Zurücksetzen dieselben Daten (relativ zu heute).
+ */
+function seedHistory(tables, menu) {
+  let seed = 20240607;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  const names = [['Anna', 'Becker'], ['Jonas', 'Weber'], ['Lea', 'Hoffmann'], ['Max', 'Schulz'], ['Sophie', 'Wagner'], ['Ben', 'Krüger'], ['Clara', 'Neumann'], ['Elias', 'Schwarz'], ['Hanna', 'Zimmermann'], ['Noah', 'Hartmann'], ['Lina', 'Lange'], ['Finn', 'Werner']];
+  const food = ['m-schnitzel', 'm-salmon', 'm-prawns', 'm-arrabbiata', 'm-risotto', 'm-steak', 'm-bruschetta', 'm-burrata', 'm-soup', 'm-carpaccio', 'm-tiramisu', 'm-mousse', 'm-sorbet'];
+  const drinks = ['m-water', 'm-lemonade', 'm-cola', 'm-beer', 'm-white', 'm-red', 'm-spritz', 'm-espresso'];
+  const slots = { lunch: [['12:00', 60], ['12:30', 90], ['13:00', 60]], dinner: [['17:30', 120], ['18:00', 120], ['19:00', 150], ['20:00', 120]] };
+  const list = [];
+  for (let back = 70; back >= 1; back--) {
+    const day = addDays(new Date(), -back);
+    const date = dateStr(day);
+    const wd = day.getDay();
+    const busy = wd === 5 || wd === 6 ? 0.75 : wd === 0 ? 0.55 : 0.4; // Wochenende voller
+    for (const t of tables) {
+      for (const [part, chance] of [['lunch', busy * 0.45], ['dinner', busy]]) {
+        if (rnd() > chance * (t.floorId === 'f2' ? 0.6 : 1)) continue;
+        const [start, dur] = pick(slots[part]);
+        const [firstName, lastName] = pick(names);
+        const guests = Math.max(1, Math.min(t.seats, Math.round(t.seats * (0.5 + rnd() * 0.5))));
+        const b = {
+          id: newId(), code: newCode(), tableId: t.id, date, start, end: fromMin(toMin(start) + dur),
+          firstName, lastName, email: `${firstName}.${lastName}@example.com`.toLowerCase(), guests,
+          createdAt: addDays(day, -Math.floor(rnd() * rnd() * 21)).toISOString(),
+          source: rnd() < 0.7 ? 'online' : 'admin',
+        };
+        if (rnd() < 0.45) {
+          const items = [];
+          for (let g = 0; g < guests; g++) items.push({ itemId: pick(food), qty: 1 }, { itemId: pick(drinks), qty: 1 + Math.floor(rnd() * 2) });
+          b.order = buildOrder(menu, { items: items.slice(0, 20), note: '' }, date, start, { checkOffer: false });
+        }
+        list.push(b);
+      }
+    }
+  }
+  return list;
+}
+
+// ---------------------------------------------------------------- Mandanten (Firmen)
+//
+// Gesamtdatenbestand: { tenants: [Tenant] }
+// Tenant = { id, slug, status: 'active'|'suspended', createdAt, passwordHash, mustChangePassword, data }
+// data   = Datenbestand eines Restaurants { floors, tables, bookings, menu, theme, settings } –
+//          darauf arbeiten alle Restaurant-Routen (route) unverändert.
+// Welche Firma gemeint ist, bestimmt das Kürzel (slug) aus ?r=… in der URL (Header X-Tenant);
+// ohne Kürzel gilt die erste Firma, damit bestehende Links weiter funktionieren.
+
+export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+export const PASSWORD_MIN = 8;
+const DEMO_SLUG = 'zur-demo';
+
+/** Gut ablesbares Startpasswort (ohne verwechselbare Zeichen wie 0/O, 1/l). */
+const newPassword = () => {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from(randomBytes(14), (b) => alphabet[b % alphabet.length]).join('');
+};
+
+/** "Café Müller & Söhne" -> "cafe-mueller-soehne" */
+export const slugify = (name) =>
+  str(name)
+    .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/, '');
+
+/** Neue Firma: Demo-Grundriss als Startpunkt (im Editor anpassbar), keine Buchungen, leere Karte. */
+function seedTenantData(name, contact) {
+  return {
+    floors: seedFloors(),
+    tables: seedTables(),
+    bookings: [],
+    menu: { categories: [], items: [] },
+    theme: normalizeTheme({ brand: { name } }),
+    settings: normalizeSettings({ contact }),
+  };
+}
+
+/** Neuer Datenbestand mit dem Demo-Restaurant als erster Firma. passwordHash = Hash des Admin-Passworts. */
+export function seedDb(passwordHash) {
+  return {
+    tenants: [{ id: newId(), slug: DEMO_SLUG, status: 'active', createdAt: new Date().toISOString(), passwordHash, mustChangePassword: false, data: seedRestaurant() }],
+  };
+}
+
+/** Ältere Datenbestände (ein Restaurant ohne Mandanten) werden zur ersten Firma „zur-demo“. */
+function migrateRoot(root, auth) {
+  let changed = false;
+  if (!Array.isArray(root.tenants)) {
+    const data = {};
+    for (const k of Object.keys(root)) {
+      data[k] = root[k];
+      delete root[k];
+    }
+    root.tenants = [
+      { id: newId(), slug: DEMO_SLUG, status: 'active', createdAt: new Date().toISOString(), passwordHash: auth.hashPassword(auth.defaultAdminPassword), mustChangePassword: false, data },
+    ];
+    changed = true;
+  }
+  for (const t of root.tenants) if (migrate(t.data)) changed = true;
+  return changed;
+}
+
+/** Kennzahlen einer Firma für die Plattform-Übersicht (keine personenbezogenen Buchungsdaten). */
+function tenantSummary(t) {
+  const today = dateStr(new Date());
+  const d = t.data;
+  const upcoming = d.bookings.filter((b) => b.date >= today);
+  return {
+    id: t.id,
+    slug: t.slug,
+    status: t.status,
+    createdAt: t.createdAt,
+    mustChangePassword: !!t.mustChangePassword,
+    name: currentTheme(d).brand.name,
+    contact: safeSettings(d.settings).contact,
+    floors: d.floors.length,
+    tables: d.tables.length,
+    seats: d.tables.reduce((sum, x) => sum + x.seats, 0),
+    bookings: d.bookings.length,
+    upcoming: upcoming.length,
+    upcomingOrders: upcoming.filter((b) => b.order).length,
+    lastBookingAt: d.bookings.reduce((max, b) => (b.createdAt > max ? b.createdAt : max), ''),
+    menuItems: d.menu.items.length,
+  };
+}
+
+/** Prüft ein neues Passwort (Mindestlänge, nicht gleich dem bisherigen). */
+function validNewPassword(next, current) {
+  const pw = String(next ?? '');
+  if (pw.length < PASSWORD_MIN) throw new HttpError(400, `Das neue Passwort muss mindestens ${PASSWORD_MIN} Zeichen lang sein.`);
+  if (pw.length > 200) throw new HttpError(400, 'Das neue Passwort ist zu lang.');
+  if (current !== undefined && pw === current) throw new HttpError(400, 'Das neue Passwort muss sich vom bisherigen unterscheiden.');
+  return pw;
 }
 
 /** Wandelt ältere Datenbestände (ein einzelner Grundriss) in Stockwerke um. */
@@ -329,6 +478,8 @@ function buildBooking(db, input, existing, isAdmin) {
     email,
     guests,
     createdAt: existing ? existing.createdAt : new Date().toISOString(),
+    // Herkunft für Auswertungen: online durch den Gast oder vom Personal (z. B. telefonisch) eingetragen
+    source: existing?.source || (isAdmin ? 'admin' : 'online'),
   };
   if (existing) booking.updatedAt = new Date().toISOString();
 
@@ -466,17 +617,20 @@ const publicSlot = (b) => ({ start: b.start, end: b.end });
 // ---------------------------------------------------------------- API-Routen
 
 /**
- * Bearbeitet eine API-Anfrage.
- * @param {{tables:Array, bookings:Array}} db   Datenbestand (wird bei Änderungen direkt verändert)
- * @param {{method:string, path:string, query:URLSearchParams, body:object, token:string|null}} req
- * @param {{login:(password:string)=>string|null, check:(token:string)=>boolean, logout:(token:string)=>void}} auth
+ * Zentrale API – vom Node-Server und vom Demo-Modus im Browser gleichermaßen genutzt.
+ * @param {{tenants:Array}} root   Gesamtdatenbestand (wird bei Änderungen direkt verändert)
+ * @param {{method:string, path:string, query:URLSearchParams, body:object, token:string|null, tenant:string|null}} req
+ *        tenant = Kürzel der Firma (aus ?r=…), leer = erste Firma
+ * @param {object} auth  Passwort-Hashing und Sitzungen (Server: scrypt + Speicher, Demo: localStorage):
+ *        hashPassword(pw), verifyPassword(pw, hash), platformLogin(pw), createSession(info), session(token),
+ *        logout(token), revokeTenant(tenantId, { includeSupport }), defaultAdminPassword
  * @returns {{status:number, data:object, changed:boolean}}
  */
-export function handleApi(db, req, auth) {
-  // Ältere Datenbestände (ohne Grundriss bzw. ohne Stockwerke) automatisch umstellen
-  const migrated = migrate(db);
+export function handleApi(root, req, auth) {
+  // Ältere Datenbestände (ein Restaurant, ohne Stockwerke …) automatisch umstellen
+  const migrated = migrateRoot(root, auth);
   try {
-    const result = route(db, req, auth);
+    const result = req.path.startsWith('/api/platform/') ? platformRoute(root, req, auth) : tenantRoute(root, req, auth);
     return { ...result, changed: result.changed || migrated };
   } catch (err) {
     if (err instanceof HttpError) return { status: err.status, data: { error: err.message }, changed: migrated };
@@ -484,7 +638,159 @@ export function handleApi(db, req, auth) {
   }
 }
 
-function route(db, { method, path: p, query: q, body = {}, token }, auth) {
+/** Anfragen an ein Restaurant: Firma bestimmen, Zugang prüfen, dann die Restaurant-Routen. */
+function tenantRoute(root, req, auth) {
+  const { method, path: p, body = {}, token } = req;
+  const ok = (data, status = 200, changed = false) => ({ status, data, changed });
+  const tenant = req.tenant ? root.tenants.find((t) => t.slug === req.tenant) : root.tenants[0];
+  if (!tenant) throw new HttpError(404, 'Restaurant nicht gefunden.');
+
+  // Eine Sitzung gilt nur für genau diese Firma; via = 'platform' kennzeichnet den Support-Zugriff durch tableturn
+  const s = token ? auth.session(token) : null;
+  const admin = s?.role === 'tenant' && s.tenantId === tenant.id ? s : null;
+  const support = admin?.via === 'platform';
+
+  if (tenant.status === 'suspended' && !support) {
+    throw new HttpError(
+      403,
+      p.startsWith('/api/admin/')
+        ? 'Der Zugang ist gesperrt. Bitte wenden Sie sich an den tableturn-Support.'
+        : 'Dieses Restaurant nimmt derzeit keine Reservierungen über tableturn an.'
+    );
+  }
+
+  if (method === 'POST' && p === '/api/admin/login') {
+    if (!auth.verifyPassword(String(body.password || ''), tenant.passwordHash)) throw new HttpError(401, 'Falsches Passwort.');
+    return ok({ token: auth.createSession({ role: 'tenant', tenantId: tenant.id }), mustChangePassword: !!tenant.mustChangePassword });
+  }
+
+  if (p.startsWith('/api/admin/')) {
+    if (!admin) throw new HttpError(401, 'Nicht angemeldet.');
+
+    if (method === 'GET' && p === '/api/admin/me') {
+      return ok({ slug: tenant.slug, name: currentTheme(tenant.data).brand.name, support, mustChangePassword: !!tenant.mustChangePassword && !support });
+    }
+
+    if (method === 'PUT' && p === '/api/admin/password') {
+      if (support) throw new HttpError(403, 'Im Support-Zugriff bitte „Passwort zurücksetzen“ in der Plattform verwenden.');
+      const current = String(body.current ?? '');
+      if (!auth.verifyPassword(current, tenant.passwordHash)) throw new HttpError(400, 'Das aktuelle Passwort ist falsch.');
+      tenant.passwordHash = auth.hashPassword(validNewPassword(body.next, current));
+      tenant.mustChangePassword = false;
+      // alle anderen Sitzungen der Firma beenden (z. B. falls das alte Passwort weitergegeben wurde)
+      auth.revokeTenant(tenant.id);
+      return ok({ token: auth.createSession({ role: 'tenant', tenantId: tenant.id }) }, 200, true);
+    }
+
+    // Nach Anlage oder Passwort-Reset wird erst gearbeitet, wenn ein eigenes Passwort gesetzt ist
+    if (tenant.mustChangePassword && !support && p !== '/api/admin/logout') {
+      throw new HttpError(403, 'Bitte zuerst ein eigenes Passwort festlegen.');
+    }
+  }
+
+  return route(tenant.data, { ...req, isAdmin: !!admin }, auth);
+}
+
+/** Plattform-Verwaltung (tableturn als Anbieter): Firmen anlegen, sperren, Passwort zurücksetzen, Support-Zugriff. */
+function platformRoute(root, req, auth) {
+  const { method, path: p, body = {}, token } = req;
+  const ok = (data, status = 200, changed = false) => ({ status, data, changed });
+
+  if (method === 'POST' && p === '/api/platform/login') {
+    if (!auth.platformLogin(String(body.password || ''))) throw new HttpError(401, 'Falsches Passwort.');
+    return ok({ token: auth.createSession({ role: 'platform' }) });
+  }
+  if (!token || auth.session(token)?.role !== 'platform') throw new HttpError(401, 'Nicht angemeldet.');
+
+  if (method === 'POST' && p === '/api/platform/logout') {
+    auth.logout(token);
+    return ok({ ok: true });
+  }
+
+  if (method === 'GET' && p === '/api/platform/tenants') {
+    return ok({ tenants: root.tenants.map(tenantSummary) });
+  }
+
+  if (method === 'POST' && p === '/api/platform/tenants') {
+    const name = str(body.name);
+    if (!name || name.length > 80) throw new HttpError(400, 'Bitte einen Firmennamen (max. 80 Zeichen) angeben.');
+    let slug = str(body.slug).toLowerCase();
+    if (slug) {
+      if (!SLUG_RE.test(slug)) throw new HttpError(400, 'Kürzel: nur Kleinbuchstaben, Ziffern und Bindestriche (2–40 Zeichen).');
+      if (root.tenants.some((t) => t.slug === slug)) throw new HttpError(409, `Das Kürzel „${slug}“ ist bereits vergeben.`);
+    } else {
+      const base = slugify(name) || 'restaurant';
+      slug = base;
+      for (let i = 2; root.tenants.some((t) => t.slug === slug); i++) slug = `${base}-${i}`;
+    }
+    let data;
+    try {
+      data = seedTenantData(name, { email: str(body.email), phone: str(body.phone) });
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+    const password = newPassword();
+    const tenant = { id: newId(), slug, status: 'active', createdAt: new Date().toISOString(), passwordHash: auth.hashPassword(password), mustChangePassword: true, data };
+    root.tenants.push(tenant);
+    // Das Startpasswort wird nur in dieser Antwort gezeigt – gespeichert ist nur der Hash
+    return ok({ tenant: tenantSummary(tenant), password }, 201, true);
+  }
+
+  const m = p.match(/^\/api\/platform\/tenants\/([\w-]+)(\/[\w-]+)?$/);
+  const tenant = m && root.tenants.find((t) => t.id === m[1]);
+  if (m && !tenant) throw new HttpError(404, 'Firma nicht gefunden.');
+  const action = m?.[2];
+
+  // Stammdaten (Name, Kontakt) und Status ändern
+  if (tenant && method === 'PUT' && !action) {
+    const d = tenant.data;
+    try {
+      if (body.name !== undefined) {
+        const name = str(body.name);
+        if (!name || name.length > 80) throw new Error('Bitte einen Firmennamen (max. 80 Zeichen) angeben.');
+        const theme = currentTheme(d);
+        d.theme = normalizeTheme({ ...theme, brand: { ...theme.brand, name } });
+      }
+      if (body.contact !== undefined) {
+        const cur = safeSettings(d.settings);
+        d.settings = normalizeSettings({ ...cur, contact: { ...cur.contact, ...body.contact } });
+      }
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+    if (body.status !== undefined) {
+      if (!['active', 'suspended'].includes(body.status)) throw new HttpError(400, 'Ungültiger Status.');
+      tenant.status = body.status;
+      if (body.status === 'suspended') auth.revokeTenant(tenant.id);
+    }
+    return ok({ tenant: tenantSummary(tenant) }, 200, true);
+  }
+
+  if (tenant && method === 'POST' && action === '/reset-password') {
+    const password = newPassword();
+    tenant.passwordHash = auth.hashPassword(password);
+    tenant.mustChangePassword = true;
+    auth.revokeTenant(tenant.id);
+    return ok({ password, tenant: tenantSummary(tenant) }, 200, true);
+  }
+
+  // Support-Zugriff: Sitzung im Admin-Panel der Firma, dort als solcher gekennzeichnet
+  if (tenant && method === 'POST' && action === '/impersonate') {
+    return ok({ token: auth.createSession({ role: 'tenant', tenantId: tenant.id, via: 'platform' }), slug: tenant.slug });
+  }
+
+  if (tenant && method === 'POST' && action === '/delete') {
+    if (str(body.confirm) !== tenant.slug) throw new HttpError(400, `Zur Bestätigung bitte das Kürzel „${tenant.slug}“ eingeben.`);
+    root.tenants.splice(root.tenants.indexOf(tenant), 1);
+    auth.revokeTenant(tenant.id, { includeSupport: true });
+    return ok({ ok: true }, 200, true);
+  }
+
+  throw new HttpError(404, 'Unbekannte Anfrage.');
+}
+
+/** Routen eines Restaurants. db = Daten der Firma, isAdmin = gültige Admin-Sitzung für genau diese Firma. */
+function route(db, { method, path: p, query: q, body = {}, token, isAdmin }, auth) {
   const ok = (data, status = 200, changed = false) => ({ status, data, changed });
   const withTableName = (b) => ({ ...b, tableName: (db.tables.find((t) => t.id === b.tableId) || {}).name || '?' });
   let m;
@@ -535,15 +841,9 @@ function route(db, { method, path: p, query: q, body = {}, token }, auth) {
     return ok({ booking: withTableName(booking) }, 201, true);
   }
 
-  if (method === 'POST' && p === '/api/admin/login') {
-    const newTok = auth.login(String(body.password || ''));
-    if (!newTok) throw new HttpError(401, 'Falsches Passwort.');
-    return ok({ token: newTok });
-  }
-
   // ---- Admin
   if (p.startsWith('/api/admin/')) {
-    if (!token || !auth.check(token)) throw new HttpError(401, 'Nicht angemeldet.');
+    if (!isAdmin) throw new HttpError(401, 'Nicht angemeldet.');
 
     if (method === 'POST' && p === '/api/admin/logout') {
       auth.logout(token);

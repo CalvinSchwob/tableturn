@@ -1,7 +1,7 @@
 // Design-Editor im Admin-Tool: Firmenidentität des Buchungs-Plugins anpassen
 // (Logo, Farben, Tischfarben je Zustand, Grundriss, Schrift, Formen, Texte) mit Live-Vorschau.
 
-import { esc, backendMode } from './util.js';
+import { esc, backendMode, withTenant } from './util.js';
 import { svgEl, drawTable } from './floorplan.js';
 import {
   THEME_DEFAULTS, THEME_PRESETS, TABLE_STATES, FONTS, LOGO_MAX,
@@ -292,7 +292,7 @@ export function createDesignEditor(ctx) {
   async function loadFrame() {
     D.frameReady = false;
     const demo = (await backendMode()) === 'demo';
-    frame.src = `index.html?preview${demo ? '&demo' : ''}`;
+    frame.src = withTenant(`index.html?preview${demo ? '&demo' : ''}`);
   }
 
   function fitFrame() {

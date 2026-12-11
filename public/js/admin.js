@@ -1,16 +1,31 @@
-import { api, toMin, fromMin, dateStr, addDays, nowMinutes, esc, formatDateLong, formatDateShort, parseDate, isBusyAt } from './util.js';
+import { api, toMin, fromMin, dateStr, addDays, nowMinutes, esc, formatDateLong, formatDateShort, parseDate, isBusyAt, tenantSlug, withTenant } from './util.js';
 import { createEditor } from './editor.js';
 import { createDesignEditor } from './design.js';
 import { createMenuEditor } from './menu-admin.js';
 import { createKitchen } from './kitchen.js';
 import { createSettingsEditor } from './settings-admin.js';
+import { createMetrics } from './metrics-admin.js';
 import { dayHours, rangesLabel } from './settings.js';
 import { formatPrice, orderCount, orderSummary, orderListHtml, orderBreakdown, offerStatus } from './menu.js';
 
 const $ = (s) => document.querySelector(s);
 
+// Anmeldung gilt pro Firma (Kürzel aus ?r=…) und pro Browser-Tab
+const TOKEN_KEY = `tt-admin-token:${tenantSlug()}`;
+
+// Support-Zugriff aus der Plattform: Token kommt im URL-Fragment (#support=…), wird nie an den Server geschickt
+// und sofort aus der Adresszeile entfernt
+{
+  const support = new URLSearchParams(location.hash.slice(1)).get('support');
+  if (support) {
+    sessionStorage.setItem(TOKEN_KEY, support);
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+}
+
 const S = {
-  token: sessionStorage.getItem('tt-admin-token'),
+  token: sessionStorage.getItem(TOKEN_KEY),
+  me: null, // { slug, name, support, mustChangePassword }
   config: null,
   tables: [],
   floors: [],
@@ -66,9 +81,13 @@ async function loadTables() {
 
 function showLogin(msg = '') {
   S.token = null;
-  sessionStorage.removeItem('tt-admin-token');
+  S.me = null;
+  sessionStorage.removeItem(TOKEN_KEY);
   $('#app-view').hidden = true;
   $('#logout').hidden = true;
+  $('#change-pw').hidden = true;
+  $('#support-banner').hidden = true;
+  $('#pw-modal').hidden = true;
   $('#login-view').hidden = false;
   $('#edit-modal').hidden = true;
   const err = $('#login-error');
@@ -78,6 +97,17 @@ function showLogin(msg = '') {
 }
 
 async function enterApp() {
+  // Wer bin ich? (Firma, Support-Zugriff, muss das Startpasswort noch geändert werden?)
+  S.me = await call('/api/admin/me');
+  $('#restaurant-name').textContent = S.me.name;
+  $('#support-banner').hidden = !S.me.support;
+  $('#support-name').textContent = `${S.me.name} (${S.me.slug})`;
+  $('#change-pw').hidden = S.me.support;
+  $('#logout').hidden = false;
+  if (S.me.mustChangePassword) {
+    $('#login-view').hidden = true;
+    return openPasswordDialog({ forced: true });
+  }
   $('#login-view').hidden = true;
   $('#app-view').hidden = false;
   $('#logout').hidden = false;
@@ -101,6 +131,7 @@ async function reloadCurrent() {
   else if (S.tab === 'menu') await menuEditor.load();
   else if (S.tab === 'kitchen') await kitchen.load(() => S.tables);
   else if (S.tab === 'settings') await settingsEditor.load();
+  else if (S.tab === 'stats') await metrics.load();
   else await editor.load();
 }
 
@@ -223,6 +254,7 @@ let design;
 let menuEditor;
 let settingsEditor;
 let kitchen;
+let metrics;
 
 // ------------------------------------------------------------ Buchung bearbeiten
 
@@ -351,7 +383,7 @@ function bindEvents() {
     try {
       const { token } = await api('/api/admin/login', { method: 'POST', body: { password: e.target.password.value } });
       S.token = token;
-      sessionStorage.setItem('tt-admin-token', token);
+      sessionStorage.setItem(TOKEN_KEY, token);
       e.target.reset();
       await enterApp();
     } catch (err) {
@@ -375,6 +407,40 @@ function bindEvents() {
   });
 
   for (const b of document.querySelectorAll('.tab')) b.addEventListener('click', () => switchTab(b.dataset.tab));
+
+  // Passwort ändern
+  $('#change-pw').addEventListener('click', () => openPasswordDialog());
+  $('#pw-close').addEventListener('click', () => ($('#pw-modal').hidden = true));
+  $('#pw-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const err = $('#pw-error');
+    err.hidden = true;
+    if (f.next.value !== f.repeat.value) {
+      err.textContent = 'Die beiden neuen Passwörter stimmen nicht überein.';
+      err.hidden = false;
+      return;
+    }
+    try {
+      const { token } = await call('/api/admin/password', { method: 'PUT', body: { current: f.current.value, next: f.next.value } });
+      S.token = token;
+      sessionStorage.setItem(TOKEN_KEY, token);
+      f.reset();
+      $('#pw-modal').hidden = true;
+      toast('Passwort geändert – andere angemeldete Geräte wurden abgemeldet.');
+      if (S.me?.mustChangePassword) await enterApp();
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.hidden = false;
+    }
+  });
+
+  // Support-Zugriff beenden: Sitzung abmelden und Tab schließen (wurde aus der Plattform geöffnet)
+  $('#support-end').addEventListener('click', async () => {
+    await call('/api/admin/logout', { method: 'POST' }).catch(() => {});
+    showLogin();
+    window.close();
+  });
 
   // Plan
   $('#plan-date').addEventListener('change', (e) => setPlanDate(e.target.value));
@@ -470,10 +536,39 @@ function bindEvents() {
   });
 }
 
+/** Firma existiert nicht (falsches Kürzel in ?r=…): nur Hinweis anzeigen. */
+function showFatal(msg) {
+  $('#login-view').hidden = true;
+  $('#app-view').hidden = true;
+  document.querySelector('main').insertAdjacentHTML('afterbegin', `<div class="card form-error">${esc(msg)} Bitte den Link prüfen.</div>`);
+}
+
+/** Dialog „Passwort ändern“. forced = nach Anlage/Reset: nicht schließbar, App erst danach nutzbar. */
+function openPasswordDialog({ forced = false } = {}) {
+  $('#pw-form').reset();
+  $('#pw-error').hidden = true;
+  $('#pw-close').hidden = forced;
+  $('#pw-sub').textContent = forced
+    ? 'Sie sind mit einem Startpasswort von tableturn angemeldet. Bitte legen Sie jetzt Ihr eigenes Passwort fest.'
+    : 'Danach werden alle anderen angemeldeten Geräte abgemeldet.';
+  $('#pw-modal').hidden = false;
+  $('#pw-form').current.focus();
+}
+
 // ------------------------------------------------------------ Start
 
 async function init() {
-  S.config = await api('/api/config');
+  // Links zwischen Buchungsseite und Admin-Panel behalten die Firma (?r=…)
+  $('#booking-link').href = withTenant('./');
+  $('#admin-home').href = withTenant('admin.html');
+  try {
+    // mit Token: bei Support-Zugriff auf eine gesperrte Firma liefert der Server sonst 403
+    S.config = await api('/api/config', { token: S.token });
+  } catch (err) {
+    // unbekannte oder gesperrte Firma: Login zeigt die Meldung
+    if (err.status === 404) return showFatal(err.message);
+    S.config = { restaurant: '', settings: null };
+  }
   $('#restaurant-name').textContent = S.config.restaurant;
   $('#l-from').value = dateStr();
   editor = createEditor({
@@ -488,6 +583,7 @@ async function init() {
   });
   menuEditor = createMenuEditor({ api, call, toast, onSaved: () => {} });
   kitchen = createKitchen({ call, openEdit, prepMinutes: () => S.config.settings.preorder.prepMinutes });
+  metrics = createMetrics({ call, tables: () => S.tables, floors: () => S.floors, settings: () => S.config.settings });
   settingsEditor = createSettingsEditor({
     call,
     toast,
@@ -509,8 +605,9 @@ async function init() {
   if (S.token) {
     try {
       await enterApp();
-    } catch {
-      /* showLogin wurde bei 401 bereits aufgerufen */
+    } catch (err) {
+      // 401: showLogin lief bereits; sonst (z. B. 403 Firma gesperrt) Meldung im Login zeigen statt leerer Seite
+      if (err.status !== 401) showLogin(err.message);
     }
   } else showLogin();
 

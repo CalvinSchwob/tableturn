@@ -62,10 +62,20 @@ export function backendMode() {
   return modePromise;
 }
 
+// Firma (Mandant) der aktuellen Seite: Kürzel aus ?r=… (leer = erste Firma)
+export const tenantSlug = () => new URLSearchParams(location.search).get('r') || '';
+
+/** Hängt das Firmen-Kürzel der aktuellen Seite an einen Link an (Buchungsseite ↔ Admin-Panel). */
+export function withTenant(url) {
+  const slug = tenantSlug();
+  if (!slug) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}r=${encodeURIComponent(slug)}`;
+}
+
 export async function api(path, { method = 'GET', body, token } = {}) {
   if ((await backendMode()) === 'demo') {
     const { mockRequest } = await import('./mock.js');
-    const { status, data } = mockRequest(method, path, body, token);
+    const { status, data } = mockRequest(method, path, body, token, tenantSlug());
     if (status >= 400) {
       const err = new Error(data.error || `Fehler ${status}`);
       err.status = status;
@@ -77,6 +87,7 @@ export async function api(path, { method = 'GET', body, token } = {}) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (tenantSlug()) headers['X-Tenant'] = tenantSlug();
   const res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

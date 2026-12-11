@@ -6,11 +6,14 @@
  * Die Geschäftslogik liegt in public/js/core.js und wird auch vom Demo-Modus
  * im Browser (GitHub Pages) verwendet.
  *
- *   npm start                 -> http://localhost:3000        (Buchungsansicht)
- *                                http://localhost:3000/admin  (Admin-Tool)
+ *   npm start                 -> http://localhost:3000           (Buchungsansicht, ?r=<kürzel> für eine bestimmte Firma)
+ *                                http://localhost:3000/admin     (Admin-Tool eines Restaurants)
+ *                                http://localhost:3000/platform  (Plattform-Verwaltung für tableturn)
  *   npm run reset             -> Datenbank mit Demo-Daten neu erzeugen
  *
- * Umgebungsvariablen: PORT (Standard 3000), ADMIN_PASSWORD (Standard "admin")
+ * Umgebungsvariablen: PORT (Standard 3000),
+ *   ADMIN_PASSWORD    (Startpasswort des Demo-Restaurants, Standard "admin" – nur beim Anlegen/Umstellen der Datenbank verwendet),
+ *   PLATFORM_PASSWORD (Passwort der Plattform-Verwaltung, Standard "platform")
  */
 
 const http = require('http');
@@ -21,6 +24,7 @@ const { pathToFileURL } = require('url');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin';
+const PLATFORM_PASSWORD = process.env.PLATFORM_PASSWORD || 'platform';
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -28,7 +32,7 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 let core;
 let db;
-const sessions = new Map(); // token -> Ablaufzeitpunkt
+const sessions = new Map(); // token -> { exp, role: 'tenant'|'platform', tenantId?, via? }
 
 // ---------------------------------------------------------------- Persistenz
 
@@ -44,37 +48,78 @@ function load() {
   if (!reset && fs.existsSync(DB_FILE)) {
     db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
   } else {
-    db = core.seedDb();
+    db = core.seedDb(auth.hashPassword(ADMIN_PASSWORD));
     save();
     console.log(reset ? 'Datenbank zurückgesetzt.' : 'Neue Datenbank mit Demo-Daten angelegt.');
   }
 }
 
-// ---------------------------------------------------------------- Admin-Sessions
+// ---------------------------------------------------------------- Passwörter & Sitzungen
 
+/** Vergleich in konstanter Zeit (verhindert Rückschlüsse über die Antwortzeit). */
 function safeEqual(a, b) {
   const ha = crypto.createHash('sha256').update(String(a)).digest();
   const hb = crypto.createHash('sha256').update(String(b)).digest();
   return crypto.timingSafeEqual(ha, hb);
 }
 
+// Schnittstelle, die core.handleApi erwartet (siehe dort)
 const auth = {
-  login(password) {
-    if (!safeEqual(password, ADMIN_PASSWORD)) return null;
+  defaultAdminPassword: ADMIN_PASSWORD,
+  /** Passwort-Hash im Format "scrypt$<salt>$<hash>" – Klartext-Passwörter werden nie gespeichert. */
+  hashPassword(password) {
+    const salt = crypto.randomBytes(16);
+    return `scrypt$${salt.toString('hex')}$${crypto.scryptSync(String(password), salt, 32).toString('hex')}`;
+  },
+  verifyPassword(password, stored) {
+    const [alg, salt, hash] = String(stored || '').split('$');
+    if (alg !== 'scrypt' || !salt || !hash) return false;
+    const expected = Buffer.from(hash, 'hex');
+    const actual = crypto.scryptSync(String(password), Buffer.from(salt, 'hex'), expected.length);
+    return crypto.timingSafeEqual(actual, expected);
+  },
+  platformLogin(password) {
+    return safeEqual(password, PLATFORM_PASSWORD);
+  },
+  createSession(info) {
     const token = core.newToken();
-    sessions.set(token, Date.now() + SESSION_TTL_MS);
+    sessions.set(token, { ...info, exp: Date.now() + SESSION_TTL_MS });
     return token;
   },
-  check(token) {
-    const exp = sessions.get(token);
-    if (exp && exp > Date.now()) return true;
+  session(token) {
+    const s = sessions.get(token);
+    if (s && s.exp > Date.now()) return s;
     sessions.delete(token);
-    return false;
+    return null;
   },
   logout(token) {
     sessions.delete(token);
   },
+  /** Sitzungen einer Firma beenden (Passwort-Reset, Sperre); Support-Zugriffe nur beim Löschen. */
+  revokeTenant(tenantId, { includeSupport = false } = {}) {
+    for (const [token, s] of sessions) if (s.tenantId === tenantId && (includeSupport || s.via !== 'platform')) sessions.delete(token);
+  },
 };
+
+// Schutz gegen Passwort-Raten: nach 10 Fehlversuchen pro IP 15 Minuten Sperre für Anmeldungen
+const LOGIN_MAX_FAILS = 10;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const loginFails = new Map(); // ip -> { count, until }
+
+function loginLocked(ip) {
+  const f = loginFails.get(ip);
+  if (f && f.until > Date.now()) return true;
+  if (f && f.until && f.until <= Date.now()) loginFails.delete(ip);
+  return false;
+}
+
+function recordLogin(ip, success) {
+  if (success) return loginFails.delete(ip);
+  const f = loginFails.get(ip) || { count: 0, until: 0 };
+  f.count += 1;
+  if (f.count >= LOGIN_MAX_FAILS) Object.assign(f, { count: 0, until: Date.now() + LOGIN_LOCK_MS });
+  loginFails.set(ip, f);
+}
 
 // ---------------------------------------------------------------- HTTP
 
@@ -122,6 +167,7 @@ function serveStatic(req, res, url) {
   let p = decodeURIComponent(url.pathname);
   if (p === '/') p = '/index.html';
   if (p === '/admin') p = '/admin.html';
+  if (p === '/platform') p = '/platform.html';
   const file = path.join(PUBLIC_DIR, path.normalize(p));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) throw new core.HttpError(403, 'Verboten.');
   fs.readFile(file, (err, data) => {
@@ -142,9 +188,16 @@ async function handleRequest(req, res) {
     const url = new URL(req.url, 'http://localhost');
     if (!url.pathname.startsWith('/api/')) return serveStatic(req, res, url);
 
+    const isLogin = req.method === 'POST' && url.pathname.endsWith('/login');
+    const ip = req.socket.remoteAddress;
+    if (isLogin && loginLocked(ip)) return send(res, 429, { error: 'Zu viele Fehlversuche. Bitte in 15 Minuten erneut versuchen.' });
+
     const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
     const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : {};
-    const result = core.handleApi(db, { method: req.method, path: url.pathname, query: url.searchParams, body, token: m && m[1] }, auth);
+    // Firma (Mandant) aus dem Header X-Tenant – kommt aus ?r=… der aufrufenden Seite
+    const tenant = String(req.headers['x-tenant'] || '').toLowerCase() || null;
+    const result = core.handleApi(db, { method: req.method, path: url.pathname, query: url.searchParams, body, token: m && m[1], tenant }, auth);
+    if (isLogin) recordLogin(ip, result.status < 400);
     if (result.changed) save();
     send(res, result.status, result.data);
   } catch (err) {
@@ -159,7 +212,8 @@ async function main() {
   load();
   http.createServer(handleRequest).listen(PORT, () => {
     console.log(`tableturn läuft auf  http://localhost:${PORT}`);
-    console.log(`Admin-Tool:          http://localhost:${PORT}/admin  (Passwort: ${ADMIN_PASSWORD === 'admin' ? 'admin' : '***'})`);
+    console.log(`Admin-Tool:          http://localhost:${PORT}/admin     (Demo-Restaurant, Startpasswort: ${ADMIN_PASSWORD === 'admin' ? 'admin' : '***'})`);
+    console.log(`Plattform:           http://localhost:${PORT}/platform  (Passwort: ${PLATFORM_PASSWORD === 'platform' ? 'platform – bitte PLATFORM_PASSWORD setzen' : '***'})`);
   });
 }
 

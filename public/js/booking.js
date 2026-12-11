@@ -1,6 +1,6 @@
 import {
   api, toMin, fromMin, dateStr, addDays, nowMinutes, esc, formatDateLong,
-  monthLabel, durationLabel, isBusyAt, overlaps,
+  monthLabel, durationLabel, isBusyAt, overlaps, withTenant,
 } from './util.js';
 import { renderFloor } from './floorplan.js';
 import { dayHours, isOpenAt, rangesLabel } from './settings.js';
@@ -810,6 +810,7 @@ function setupPreview() {
 // ------------------------------------------------------------ Start
 
 async function init() {
+  $('#top-nav a').href = withTenant('admin.html');
   state.config = await api('/api/config');
   try {
     applyBranding((await api('/api/theme')).theme);
