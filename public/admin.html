@@ -32,6 +32,7 @@
         <button type="button" class="tab active" data-tab="plan">Belegungsplan</button>
         <button type="button" class="tab" data-tab="list">Alle Buchungen</button>
         <button type="button" class="tab" data-tab="tables">Grundriss-Editor <i class="dirty-dot" id="tab-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
+        <button type="button" class="tab" data-tab="design">Design <i class="dirty-dot" id="tab-design-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
       </nav>
 
       <!-- Belegungsplan (Gantt) -->
@@ -97,6 +98,58 @@
             </p>
           </div>
           <aside class="card ed-panel" id="ed-panel"></aside>
+        </div>
+      </div>
+
+      <!-- Design-Editor (Firmenidentität des Buchungs-Plugins) -->
+      <div class="tab-panel" id="tab-design" hidden>
+        <div class="design-layout">
+          <div class="card ds-side">
+            <div class="ed-toolbar">
+              <h3 class="grow">Design des Buchungs-Plugins</h3>
+              <span class="ed-status" id="ds-status"></span>
+            </div>
+            <div class="ed-toolbar">
+              <button type="button" class="btn ghost small" id="ds-reset" title="Farben, Formen und Texte auf Standard">Standard</button>
+              <button type="button" class="btn ghost small" id="ds-export" title="Design als Datei sichern">Exportieren</button>
+              <label class="btn ghost small file-btn" title="Design aus Datei laden">Importieren<input type="file" id="ds-import" accept="application/json,.json" hidden></label>
+              <span class="grow"></span>
+              <button type="button" class="btn ghost" id="ds-discard" disabled>Verwerfen</button>
+              <button type="button" class="btn primary" id="ds-save" disabled>Speichern</button>
+            </div>
+            <div id="ds-form" class="ds-form"></div>
+          </div>
+          <div class="ds-preview">
+            <div class="card">
+              <div class="ds-head">
+                <h3>Tisch-Vorschau</h3>
+                <div class="segmented small" id="ds-shapes" aria-label="Tischform der Vorschau">
+                  <button type="button" data-sample="round" class="active">Rund</button>
+                  <button type="button" data-sample="rect">Eckig</button>
+                  <button type="button" data-sample="L">L-Form</button>
+                </div>
+              </div>
+              <div class="ds-tables" id="ds-tables"><svg class="floor" role="img" aria-label="Vorschau der Tischzustände"></svg></div>
+              <ul class="ds-warnings" id="ds-warnings" hidden></ul>
+            </div>
+            <div class="card">
+              <div class="ds-head">
+                <h3>Plugin-Vorschau</h3>
+                <div class="segmented small" id="ds-views" aria-label="Ansicht">
+                  <button type="button" data-view="plan" class="active">Sitzplan</button>
+                  <button type="button" data-view="modal">Buchungsdialog</button>
+                  <button type="button" data-view="confirm">Bestätigung</button>
+                </div>
+                <div class="segmented small" id="ds-devices" aria-label="Gerät">
+                  <button type="button" data-device="desktop" class="active" title="Desktop">🖥</button>
+                  <button type="button" data-device="tablet" title="Tablet">▭</button>
+                  <button type="button" data-device="mobile" title="Smartphone">📱</button>
+                </div>
+              </div>
+              <div class="ds-frame-wrap" id="ds-frame-wrap"><iframe id="ds-frame" title="Live-Vorschau des Buchungs-Plugins"></iframe></div>
+              <p class="muted small"><span id="ds-scale"></span> · Live-Vorschau mit echten Tischen und Belegungen – Änderungen erscheinen sofort, gespeichert wird erst mit „Speichern“. Buchungen in der Vorschau werden nicht angelegt.</p>
+            </div>
+          </div>
         </div>
       </div>
     </section>

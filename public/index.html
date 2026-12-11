@@ -1,16 +1,17 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="de" class="theme-loading">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>tableturn – Tisch reservieren</title>
   <link rel="stylesheet" href="css/style.css">
+  <style>.theme-loading body { visibility: hidden; }</style>
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="./"><span class="logo">◎</span>tableturn</a>
+    <a class="brand" href="./" id="brand"><span class="logo">◎</span><span id="brand-name">tableturn</span></a>
     <span class="restaurant" id="restaurant-name"></span>
-    <nav><a href="admin.html">Admin</a></nav>
+    <nav id="top-nav"><a href="admin.html">Admin</a></nav>
   </header>
 
   <main class="container">
@@ -31,19 +32,21 @@
 
     <section class="card plan">
       <div class="plan-head">
-        <h2>Sitzplan</h2>
+        <h2 id="plan-title">Sitzplan</h2>
         <div class="floor-tabs" id="floor-tabs" role="tablist" aria-label="Stockwerk" hidden></div>
-        <div class="legend">
-          <span><i class="sw free"></i>Frei</span>
-          <span><i class="sw busy"></i>Reserviert</span>
-          <span><i class="sw selected"></i>Ausgewählt</span>
-          <span><i class="sw dim"></i>Zu wenig Plätze</span>
+        <div class="legend" id="legend">
+          <span><i class="sw free"></i><b data-text="free">Frei</b></span>
+          <span id="legend-soon" hidden><i class="sw soon"></i><b data-text="soon">Bald reserviert</b></span>
+          <span><i class="sw busy"></i><b data-text="busy">Reserviert</b></span>
+          <span><i class="sw selected"></i><b data-text="selected">Ausgewählt</b></span>
+          <span><i class="sw dim"></i><b data-text="dim">Zu wenig Plätze</b></span>
         </div>
       </div>
       <div id="closed-hint" class="hint" hidden></div>
       <div class="floor-wrap"><svg id="floor" class="floor" aria-label="Grundriss des Restaurants"></svg></div>
-      <p class="muted small">Klicken Sie auf einen Tisch, um seine Belegung zu sehen und ihn zu reservieren – auch für spätere Tage.</p>
+      <p class="muted small" data-text="planHint">Klicken Sie auf einen Tisch, um seine Belegung zu sehen und ihn zu reservieren – auch für spätere Tage.</p>
     </section>
+    <p class="powered" id="powered">Reservierung über <b>◎ tableturn</b></p>
   </main>
 
   <div class="modal-backdrop" id="modal" hidden>
@@ -80,7 +83,7 @@
             </div>
             <label>Personen<select name="guests"></select></label>
             <div class="form-error" id="b-error" hidden></div>
-            <button class="btn primary block" type="submit" id="b-submit">Verbindlich reservieren</button>
+            <button class="btn primary block" type="submit" id="b-submit" data-text="bookButton">Verbindlich reservieren</button>
             <p class="muted small">Andere Gäste sehen im Kalender nur die belegten Zeiten – niemals Ihre persönlichen Daten.</p>
           </form>
         </div>

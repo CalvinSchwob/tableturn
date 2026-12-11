@@ -1,5 +1,6 @@
 import { api, toMin, fromMin, dateStr, addDays, nowMinutes, esc, formatDateLong, formatDateShort, parseDate, isBusyAt } from './util.js';
 import { createEditor } from './editor.js';
+import { createDesignEditor } from './design.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -89,6 +90,7 @@ async function switchTab(tab) {
 async function reloadCurrent() {
   if (S.tab === 'plan') await loadPlan();
   else if (S.tab === 'list') await loadList();
+  else if (S.tab === 'design') await design.load();
   else await editor.load();
 }
 
@@ -196,6 +198,7 @@ function exportCsv() {
 // ------------------------------------------------------------ Grundriss-Editor
 
 let editor;
+let design;
 
 // ------------------------------------------------------------ Buchung bearbeiten
 
@@ -267,6 +270,8 @@ function bindEvents() {
 
   $('#logout').addEventListener('click', async () => {
     if (editor.isDirty() && !confirm('Der Grundriss hat ungespeicherte Änderungen. Trotzdem abmelden und verwerfen?')) return;
+    if (design.isDirty() && !confirm('Das Design hat ungespeicherte Änderungen. Trotzdem abmelden und verwerfen?')) return;
+    design.discardSilently();
     editor.discardSilently();
     await call('/api/admin/logout', { method: 'POST' }).catch(() => {});
     showLogin();
@@ -357,6 +362,14 @@ async function init() {
     onSaved: (tables, floors) => {
       S.tables = tables;
       S.floors = floors;
+    },
+  });
+  design = createDesignEditor({
+    api,
+    call,
+    toast,
+    onSaved: (theme) => {
+      $('#restaurant-name').textContent = theme.brand.name;
     },
   });
   bindEvents();

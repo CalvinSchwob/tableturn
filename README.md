@@ -112,7 +112,7 @@ npm start            # startet http://localhost:3000
 npm run reset        # Datenbank mit Demo-Daten neu erzeugen
 ```
 
-- **Buchungsansicht** `http://localhost:3000` – Grundriss mit freien (grün) und reservierten (rot) Tischen zur gewählten Zeit, bei mehreren Stockwerken mit Reitern inkl. Anzahl freier Tische, Belegungskalender pro Tisch, Reservierung per Formular.
+- **Buchungsansicht** `http://localhost:3000` – Grundriss mit freien und reservierten Tischen zur gewählten Zeit (Standard grün/rot, im Design-Editor anpassbar), bei mehreren Stockwerken mit Reitern inkl. Anzahl freier Tische, Belegungskalender pro Tisch, Reservierung per Formular.
 - **Admin-Tool** `http://localhost:3000/admin` – Belegungsplan pro Tag (nach Stockwerken gruppiert), Buchungsliste mit Suche/CSV-Export, Buchungen bearbeiten/löschen.
 - **Grundriss-Editor** (im Admin-Tool) – für Umstellungen und bauliche Veränderungen:
   - *Tische & Stühle*: Tische hinzufügen, verschieben, Größe/Form ändern, Stühle per +/− anpassen, duplizieren, löschen. Überschneidende Tische werden markiert.
@@ -121,6 +121,12 @@ npm run reset        # Datenbank mit Demo-Daten neu erzeugen
   - *Nicht rechteckige Räume*: Räume, Außenbereiche, Küche/Service und Theke per Vorlage (L-, U-, T-Form, abgeschrägte Ecken) oder frei über Eckpunkte formen – Eckpunkte ziehen, mit ＋ auf einer Kante einfügen, per Doppelklick/Entf entfernen; Spiegeln und Drehen.
   - *Tischformen*: rund, oval, eckig, L-, U- und T-Form (Schenkelbreite und Ausrichtung einstellbar) sowie freie Form mit eigenen Eckpunkten. Stühle werden automatisch entlang der Tischkanten verteilt, Überschneidungen werden markiert.
   - Änderungen sind ein Entwurf mit Rückgängig/Wiederholen und werden erst mit „Speichern“ übernommen. Tische (und Stockwerke) mit kommenden Buchungen können nicht gelöscht werden; reicht die Platzzahl für bestehende Buchungen nicht mehr, gibt es eine Warnung. Demo-Passwort `admin` (über `ADMIN_PASSWORD` änderbar, Port über `PORT`).
+- **Design-Editor** (im Admin-Tool, Reiter „Design“) – Firmenidentität des Buchungs-Plugins:
+  - *Marke*: Name, Slogan, Logo-Upload (wird automatisch verkleinert), Hinweis „Reservierung über tableturn“ ein-/ausblenden.
+  - *Tische & Zustände*: eigene Farben (Tischplatte, Rand, Stühle, Schrift) für „Frei“, „Reserviert“ und den optionalen Zustand „Bald reserviert“ (Reservierung beginnt in den nächsten X Minuten); Rahmen für „Ausgewählt“, Deckkraft/Ausgrauen für „Zu wenig Plätze“, Stühle ein/aus, Eckenrundung.
+  - *Seite, Grundriss, Schrift & Formen, Texte*: alle Farben des Plugins und des Grundrisses, Schriftart (nur Systemschriften, keine externen Font-Server), Eckenrundungen sowie alle Beschriftungen und Legenden-Texte.
+  - Vorlagen (Standard, Bistro, Elegant, Frisch, Farbenblind-freundlich), Kontrast-Warnungen, Export/Import als JSON.
+  - Live-Vorschau: alle Tischzustände nebeneinander (rund/eckig/L) und das echte Plugin als Desktop/Tablet/Smartphone in den Ansichten Sitzplan, Buchungsdialog und Bestätigung – in der Vorschau werden keine Buchungen angelegt. Gespeichert wird erst mit „Speichern“.
 
 ## GitHub Pages (Demo-Modus)
 

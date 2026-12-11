@@ -3,11 +3,15 @@ import {
   monthLabel, durationLabel, isBusyAt, overlaps,
 } from './util.js';
 import { renderFloor } from './floorplan.js';
+import { applyTheme, normalizeTheme } from './theme.js';
 
 const $ = (s) => document.querySelector(s);
+// Vorschau im Design-Editor (Admin): Design kommt per postMessage, Buchungen werden nicht gespeichert
+const PREVIEW = new URLSearchParams(location.search).has('preview');
 
 const state = {
   config: null,
+  theme: normalizeTheme({}),
   tables: [],
   floors: [],
   floorId: null, // aktuell angezeigtes Stockwerk
@@ -54,6 +58,31 @@ function setLive(on) {
   $('#btn-now').classList.toggle('active', on);
 }
 
+// ------------------------------------------------------------ Design / Firmenidentität
+
+function brandHtml(theme, { withName = true } = {}) {
+  const b = theme.brand;
+  if (b.logo) return `<img class="brand-logo" src="${esc(b.logo)}" alt="${esc(b.name)}">`;
+  return `<span class="logo">◎</span>${withName ? `<span>${esc(b.name)}</span>` : ''}`;
+}
+
+function applyBranding(theme) {
+  state.theme = theme;
+  applyTheme(theme);
+  $('#brand').innerHTML = brandHtml(theme);
+  $('#restaurant-name').textContent = theme.brand.tagline;
+  document.title = `${theme.brand.name} – Tisch reservieren`;
+  $('#plan-title').textContent = theme.texts.planTitle;
+  for (const el of document.querySelectorAll('[data-text]')) {
+    if (!(el.id === 'b-submit' && el.disabled)) el.textContent = theme.texts[el.dataset.text];
+  }
+  $('#legend-soon').hidden = !theme.tables.soon.enabled;
+  $('#powered').hidden = !theme.brand.showPoweredBy;
+}
+
+/** Beginnt in den nächsten X Minuten eine Reservierung? */
+const startsSoon = (slots, t, minutes) => slots.some((s) => toMin(s.start) > t && toMin(s.start) - t <= minutes);
+
 // ------------------------------------------------------------ Übersicht / Sitzplan
 
 async function refresh() {
@@ -91,13 +120,17 @@ function render() {
 
   renderFloor($('#floor'), floor, state.tables.filter((tb) => tb.floorId === floor.id), {
     getState: (tb) => {
-      const busy = isBusyAt(state.avail[tb.id] || [], t);
+      const slots = state.avail[tb.id] || [];
+      const busy = isBusyAt(slots, t);
+      const soonCfg = state.theme.tables.soon;
+      const soon = !busy && soonCfg.enabled && startsSoon(slots, t, soonCfg.minutes);
       const dim = tb.seats < state.guests;
+      const tx = state.theme.texts;
       return {
-        status: busy ? 'busy' : 'free',
+        status: busy ? 'busy' : soon ? 'soon' : 'free',
         dim,
         selected: modal.table?.id === tb.id,
-        title: `Tisch ${tb.name} · ${tb.seats} Plätze · ${busy ? 'reserviert' : 'frei'} um ${state.time} Uhr`,
+        title: `Tisch ${tb.name} · ${tb.seats} Plätze · ${busy ? tx.busy : soon ? tx.soon : tx.free} um ${state.time} Uhr`,
       };
     },
     onSelect: openModal,
@@ -295,7 +328,7 @@ function showConfirmation(b) {
   box.innerHTML = `
     <div class="pass">
       <div class="pass-main">
-        <div class="pass-top"><span class="logo">◎</span> tableturn · Reservierungsbestätigung</div>
+        <div class="pass-top">${brandHtml(state.theme)} · ${esc(state.theme.texts.confirmTitle)}</div>
         <div class="pass-row">
           <div><small>Gast</small><b>${esc(b.firstName)} ${esc(b.lastName)}</b></div>
           <div><small>Tisch</small><b class="big">${esc(b.tableName)}</b></div>
@@ -400,6 +433,11 @@ function bindEvents() {
     if (!form.email.checkValidity() || !fd.email) return showError('Bitte eine gültige E-Mail-Adresse angeben.');
     if (!fd.start) return showError('Bitte eine freie Uhrzeit wählen.');
 
+    if (PREVIEW) {
+      // In der Vorschau nur die Bestätigung zeigen, nichts speichern
+      showConfirmation(previewBooking(fd));
+      return;
+    }
     const btn = $('#b-submit');
     btn.disabled = true;
     btn.textContent = 'Wird reserviert …';
@@ -427,17 +465,70 @@ function bindEvents() {
       }
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Verbindlich reservieren';
+      btn.textContent = state.theme.texts.bookButton;
     }
   });
+}
+
+// ------------------------------------------------------------ Vorschau (Design-Editor)
+
+function previewBooking(fd = {}) {
+  const t = modal.table || state.tables[0];
+  const start = fd.start || state.time;
+  return {
+    firstName: fd.firstName || 'Erika',
+    lastName: fd.lastName || 'Mustermann',
+    email: fd.email || 'erika@example.com',
+    tableName: t?.name || 'T1',
+    date: fd.date || state.date,
+    start,
+    end: fromMin(toMin(start) + Number(fd.duration || 120)),
+    guests: Number(fd.guests || state.guests),
+    code: 'TT-VORSCHAU',
+  };
+}
+
+async function previewView(view) {
+  if (view === 'plan') {
+    if (!$('#modal').hidden) closeModal();
+    return;
+  }
+  const floorTables = state.tables.filter((tb) => tb.floorId === currentFloor().id);
+  const t = floorTables.find((tb) => !isBusyAt(state.avail[tb.id] || [], toMin(state.time))) || floorTables[0];
+  if (!t) return;
+  if (modal.table?.id !== t.id || !$('#m-confirm').hidden) await openModal(t);
+  if (view === 'confirm') showConfirmation(previewBooking());
+}
+
+function setupPreview() {
+  document.documentElement.classList.add('preview');
+  $('#top-nav').hidden = true;
+  window.addEventListener('message', (e) => {
+    if (e.origin !== location.origin || e.source !== window.parent) return;
+    const msg = e.data || {};
+    if (msg.type === 'tableturn-theme') {
+      try {
+        applyBranding(normalizeTheme(msg.theme));
+        render();
+        if (!$('#m-confirm').hidden && modal.table) showConfirmation(previewBooking());
+      } catch {
+        /* ungültiger Zwischenstand während der Eingabe */
+      }
+    } else if (msg.type === 'tableturn-view') previewView(msg.view);
+  });
+  window.parent.postMessage({ type: 'tableturn-preview-ready' }, location.origin);
 }
 
 // ------------------------------------------------------------ Start
 
 async function init() {
   state.config = await api('/api/config');
+  try {
+    applyBranding((await api('/api/theme')).theme);
+  } finally {
+    document.documentElement.classList.remove('theme-loading');
+  }
   setData(await api('/api/tables'));
-  $('#restaurant-name').textContent = state.config.restaurant;
 
   const maxSeats = Math.max(...state.tables.map((t) => t.seats), 1);
   $('#f-guests').innerHTML = Array.from({ length: maxSeats }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');
@@ -450,6 +541,7 @@ async function init() {
   setStep(2);
   bindEvents();
   await refresh();
+  if (PREVIEW) setupPreview();
 
   // Live-Aktualisierung alle 30 Sekunden
   // (inkl. Grundriss, falls ein Admin ihn inzwischen geändert hat)
@@ -465,5 +557,6 @@ async function init() {
 }
 
 init().catch((err) => {
+  document.documentElement.classList.remove('theme-loading');
   document.querySelector('main').insertAdjacentHTML('afterbegin', `<div class="card form-error">Fehler beim Laden: ${esc(err.message)}</div>`);
 });
