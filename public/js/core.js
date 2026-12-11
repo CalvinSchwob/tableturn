@@ -2,16 +2,13 @@
 // Wird vom Node-Server (server.js) UND vom Demo-Modus im Browser (mock.js) verwendet,
 // damit beide sich exakt gleich verhalten.
 
+// Öffnungszeiten, Reservierungsregeln usw. sind pflegbar (db.settings, Reiter „Einstellungen“)
 export const CONFIG = {
   restaurant: 'Restaurant „Zur Demo“',
-  open: '11:00',
-  close: '23:00',
-  slotMinutes: 15,
-  durations: [60, 90, 120, 150, 180],
-  maxDaysAhead: 180,
 };
 
 import { normalizeTheme } from './theme.js';
+import { DEFAULT_SETTINGS, normalizeSettings, safeSettings, dayHours, leadLabel, rangeFor, rangesLabel } from './settings.js';
 import { seedMenu, validateMenu, buildOrder } from './menu.js';
 import { TABLE_SHAPES, POLY_ELEMENT_TYPES, SHAPE_LIMITS, normalizeTableShape, validatePoints } from './shapes.js';
 
@@ -41,7 +38,7 @@ const dateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getD
 const addDays = (d, n) => {
   const x = new Date(d);
   x.setDate(x.getDate() + n);
-  return x;
+  return x;6
 };
 const isDate = (s) =>
   typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && dateStr(new Date(`${s}T00:00:00`)) === s;
@@ -104,8 +101,8 @@ function seedBookings() {
   const today = dateStr(now);
   const tomorrow = dateStr(addDays(now, 1));
   const inTwoDays = dateStr(addDays(now, 2));
-  const open = toMin(CONFIG.open);
-  const close = toMin(CONFIG.close);
+  const open = toMin(DEFAULT_SETTINGS.hours[0].ranges[0].open);
+  const close = toMin(DEFAULT_SETTINGS.hours[0].ranges[0].close);
   const list = [];
   const add = (tableId, date, start, end, firstName, lastName, guests) =>
     list.push({
@@ -210,7 +207,7 @@ export function seedDb() {
     if (!o || b.start < '17:00') continue;
     b.order = buildOrder(menu, { items: o.items.map(([itemId, qty]) => ({ itemId, qty })), note: o.note }, b.date, b.start, { checkOffer: false });
   }
-  return { floors: seedFloors(), tables: seedTables(), bookings, menu };
+  return { floors: seedFloors(), tables: seedTables(), bookings, menu, settings: normalizeSettings({}) };
 }
 
 /** Wandelt ältere Datenbestände (ein einzelner Grundriss) in Stockwerke um. */
@@ -218,6 +215,10 @@ function migrate(db) {
   let changed = false;
   if (!Array.isArray(db.floors) || !db.floors.length) {
     db.floors = [{ id: 'f1', name: 'Erdgeschoss', ...(db.layout || seedLayout()) }];
+    changed = true;
+  }
+  if (!db.settings) {
+    db.settings = normalizeSettings({});
     changed = true;
   }
   if (!db.menu) {
@@ -267,9 +268,15 @@ function buildBooking(db, input, existing, isAdmin) {
   if (!isTime(src.start)) throw new HttpError(400, 'Bitte eine gültige Uhrzeit wählen.');
 
   let end;
+  const settings = safeSettings(db.settings);
+  const rules = settings.booking;
+  if (!isAdmin && !rules.online) {
+    throw new HttpError(403, `Online-Reservierungen sind derzeit nicht möglich.${settings.contact.phone ? ` Bitte rufen Sie uns an: ${settings.contact.phone}` : ''}`);
+  }
   if (input.duration !== undefined && input.end === undefined) {
     const d = Number(input.duration);
     if (!Number.isInteger(d) || d < 15 || d > 360) throw new HttpError(400, 'Ungültige Dauer.');
+    if (!isAdmin && !rules.durations.includes(d)) throw new HttpError(400, 'Diese Aufenthaltsdauer ist nicht buchbar.');
     end = fromMin(toMin(src.start) + d);
   } else {
     end = src.end;
@@ -279,8 +286,13 @@ function buildBooking(db, input, existing, isAdmin) {
   const s = toMin(src.start);
   const e = toMin(end);
   if (e <= s) throw new HttpError(400, 'Die Endzeit muss nach der Startzeit liegen.');
-  if (s < toMin(CONFIG.open) || e > toMin(CONFIG.close)) {
-    throw new HttpError(400, `Reservierungen sind nur zwischen ${CONFIG.open} und ${CONFIG.close} Uhr möglich.`);
+  const hours = dayHours(settings, src.date);
+  // Admins dürfen an Schließtagen buchen (z. B. geschlossene Gesellschaft), aber nur innerhalb der üblichen Zeiten
+  if (hours.closed && !isAdmin) throw new HttpError(400, `An diesem Tag ist das Restaurant geschlossen (${hours.reason}).`);
+  // Die Reservierung muss vollständig in einem Zeitfenster liegen (nicht über eine Mittagspause hinweg)
+  const range = rangeFor(hours, s, e);
+  if (!range) {
+    throw new HttpError(400, `Öffnungszeiten an diesem Tag: ${rangesLabel(hours.ranges)}. Die Reservierung muss innerhalb ${hours.ranges.length > 1 ? 'eines dieser Zeitfenster' : 'dieser Zeit'} beginnen und enden.`);
   }
 
   const guests = Number(src.guests ?? 1);
@@ -290,12 +302,19 @@ function buildBooking(db, input, existing, isAdmin) {
   }
 
   if (!isAdmin) {
-    if (s % CONFIG.slotMinutes !== 0) throw new HttpError(400, 'Ungültige Uhrzeit.');
+    if ((s - toMin(range.open)) % rules.slotMinutes !== 0) throw new HttpError(400, 'Ungültige Uhrzeit.');
     const startAt = new Date(`${src.date}T${src.start}:00`);
     if (startAt <= new Date()) throw new HttpError(400, 'Der gewählte Zeitpunkt liegt in der Vergangenheit.');
-    if (startAt > addDays(new Date(), CONFIG.maxDaysAhead)) {
-      throw new HttpError(400, `Reservierungen sind maximal ${CONFIG.maxDaysAhead} Tage im Voraus möglich.`);
+    if (startAt < new Date(Date.now() + rules.leadMinutes * 60_000)) {
+      throw new HttpError(400, `Online-Reservierungen sind mindestens ${leadLabel(rules.leadMinutes)} im Voraus möglich.`);
     }
+    if (startAt > addDays(new Date(), rules.maxDaysAhead)) {
+      throw new HttpError(400, `Reservierungen sind maximal ${rules.maxDaysAhead} Tage im Voraus möglich.`);
+    }
+    if (rules.maxGuests && guests > rules.maxGuests) {
+      throw new HttpError(400, `Online sind Reservierungen für bis zu ${rules.maxGuests} Personen möglich.${settings.contact.phone ? ` Für größere Gruppen rufen Sie uns bitte an: ${settings.contact.phone}` : ''}`);
+    }
+    if (input.order && !settings.preorder.enabled) throw new HttpError(400, 'Vorbestellungen sind derzeit nicht möglich.');
   }
 
   const booking = {
@@ -472,7 +491,7 @@ function route(db, { method, path: p, query: q, body = {}, token }, auth) {
 
   // ---- öffentlich
   if (method === 'GET' && p === '/api/config') {
-    return ok({ ...CONFIG, restaurant: currentTheme(db).brand.name, serverTime: new Date().toISOString() });
+    return ok({ restaurant: currentTheme(db).brand.name, settings: safeSettings(db.settings), serverTime: new Date().toISOString() });
   }
 
   // Design des Buchungs-Plugins (Farben, Logo, Texte) – öffentlich, enthält keine personenbezogenen Daten
@@ -580,6 +599,17 @@ function route(db, { method, path: p, query: q, body = {}, token }, auth) {
       }
       db.menu = menu;
       return ok({ menu }, 200, true);
+    }
+
+    if (method === 'PUT' && p === '/api/admin/settings') {
+      let settings;
+      try {
+        settings = normalizeSettings(body.settings);
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+      db.settings = settings;
+      return ok({ settings }, 200, true);
     }
 
     if (method === 'PUT' && p === '/api/admin/theme') {

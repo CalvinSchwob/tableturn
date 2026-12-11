@@ -132,6 +132,13 @@ npm run reset        # Datenbank mit Demo-Daten neu erzeugen
   - *Seite, Grundriss, Schrift & Formen, Texte*: alle Farben des Plugins und des Grundrisses, Schriftart (nur Systemschriften, keine externen Font-Server), Eckenrundungen sowie alle Beschriftungen und Legenden-Texte.
   - Vorlagen (Standard, Bistro, Elegant, Frisch, Farbenblind-freundlich), Kontrast-Warnungen, Export/Import als JSON.
   - Live-Vorschau: alle Tischzustände nebeneinander (rund/eckig/L) und das echte Plugin als Desktop/Tablet/Smartphone in den Ansichten Sitzplan, Buchungsdialog und Bestätigung – in der Vorschau werden keine Buchungen angelegt. Gespeichert wird erst mit „Speichern“.
+- **Einstellungen** (im Admin-Tool, Reiter „Einstellungen“) – generelle Einstellungen des Restaurants, gelten sofort für Buchungsseite, Server-Prüfung, Belegungsplan und Küche:
+  - *Kontakt*: Telefon, E-Mail, Website, Adresse – erscheinen auf der Buchungsseite und in der Bestätigung.
+  - *Öffnungszeiten* je Wochentag (oder Ruhetag) mit bis zu drei Zeitfenstern, z. B. 11:30–14:30 und 17:30–23:00 (Mittagspause). Reservierungen müssen innerhalb eines Zeitfensters beginnen und enden; Pausen sind in den Zeitachsen schraffiert.
+  - *Schließtage & Betriebsferien* (einzelne Tage oder Zeiträume mit Anlass) – online gesperrt, im Kalender schraffiert; Admins können trotzdem eintragen.
+  - *Online-Reservierung*: an/aus, Zeitraster (15/30/60 Min.), wählbare Aufenthaltsdauern und Standarddauer, buchbar im Voraus (Tage), Mindestvorlauf, max. Personen pro Online-Buchung (größere Gruppen werden auf die Telefonnummer verwiesen), Hinweistext für Gäste.
+  - *Vorbestellung*: an/aus und Vorbereitungszeit der Küche (Richtwert im Reiter „Küche“).
+  - Name, Logo und Farben bleiben im Reiter „Design“. Nicht unterstützt: Öffnungszeiten über Mitternacht.
 
 ## GitHub Pages (Demo-Modus)
 

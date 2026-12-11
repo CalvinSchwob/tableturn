@@ -116,7 +116,7 @@ export function createKitchen(ctx) {
             return `<div class="k-hour"><h4>${h} – ${String(Number(h.slice(0, 2)) + 1).padStart(2, '0')}:00 Uhr <small class="muted">· ${n} ${K.kind === 'drink' ? 'Getränke' : 'Positionen'}</small></h4>
               <div class="k-orders">${list
                 .map((b) => {
-                  const lead = toMin(b.start) - 20; // Richtwert: 20 Minuten vor Ankunft beginnen
+                  const lead = Math.max(0, toMin(b.start) - ctx.prepMinutes()); // Richtwert aus den Einstellungen
                   const leadStr = `${String(Math.floor(lead / 60)).padStart(2, '0')}:${String(lead % 60).padStart(2, '0')}`;
                   return `<article class="k-order">
                     <header><b class="k-time">fertig ${esc(b.start)}</b><span>Tisch <b>${esc(b.tableName || tableName(b.tableId))}</b> · ${esc(b.lastName)} · ${b.guests} P.</span>

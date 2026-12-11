@@ -3,6 +3,8 @@ import { createEditor } from './editor.js';
 import { createDesignEditor } from './design.js';
 import { createMenuEditor } from './menu-admin.js';
 import { createKitchen } from './kitchen.js';
+import { createSettingsEditor } from './settings-admin.js';
+import { dayHours, rangesLabel } from './settings.js';
 import { formatPrice, orderCount, orderSummary, orderListHtml, orderBreakdown, offerStatus } from './menu.js';
 
 const $ = (s) => document.querySelector(s);
@@ -42,8 +44,10 @@ function toast(msg, type = 'ok', ms = 3500) {
   toastTimer = setTimeout(() => (el.hidden = true), ms);
 }
 
-const openMin = () => toMin(S.config.open);
-const closeMin = () => toMin(S.config.close);
+const planHours = () => dayHours(S.config.settings, S.planDate);
+// Achse = Öffnungszeiten des Tages, erweitert um Buchungen außerhalb (z. B. nach geänderten Zeiten)
+const openMin = () => Math.min(toMin(planHours().open), ...(S.planBookings || []).map((b) => toMin(b.start)));
+const closeMin = () => Math.max(toMin(planHours().close), ...(S.planBookings || []).map((b) => toMin(b.end)));
 const floorName = (id) => S.floors.find((f) => f.id === id)?.name || '';
 const floorOf = (tableId) => floorName(S.tables.find((t) => t.id === tableId)?.floorId);
 
@@ -96,6 +100,7 @@ async function reloadCurrent() {
   else if (S.tab === 'design') await design.load();
   else if (S.tab === 'menu') await menuEditor.load();
   else if (S.tab === 'kitchen') await kitchen.load(() => S.tables);
+  else if (S.tab === 'settings') await settingsEditor.load();
   else await editor.load();
 }
 
@@ -116,12 +121,21 @@ function renderGantt() {
   const isToday = S.planDate === dateStr();
   const now = nowMinutes();
 
+  const hourMarks = [];
+  for (let h = Math.ceil(open / 60) * 60; h <= close; h += 60) hourMarks.push(h);
   let grid = '';
-  for (let h = open; h <= close; h += 60) grid += `<span class="g-grid" style="left:${pct(h)}"></span>`;
+  for (const h of hourMarks) grid += `<span class="g-grid" style="left:${pct(h)}"></span>`;
+  // Pausen zwischen den Zeitfenstern (z. B. Mittagspause) schraffiert
+  const ranges = planHours().ranges;
+  for (let k = 1; k < ranges.length; k++) {
+    const a = toMin(ranges[k - 1].close);
+    const b = toMin(ranges[k].open);
+    grid += `<span class="g-pause" style="left:${pct(a)};width:calc(${pct(b)} - ${pct(a)})" title="Geschlossen ${ranges[k - 1].close}–${ranges[k].open} Uhr"></span>`;
+  }
   const nowLine = isToday && now >= open && now <= close ? `<span class="g-now" style="left:${pct(now)}"></span>` : '';
 
   let html = `<div class="g-row g-head"><div class="g-label">Tisch</div><div class="g-track">`;
-  for (let h = open; h <= close; h += 60) html += `<span class="g-hour" style="left:${pct(h)}">${String(h / 60).padStart(2, '0')}:00</span>`;
+  for (const h of hourMarks) html += `<span class="g-hour" style="left:${pct(h)}">${String(h / 60).padStart(2, '0')}:00</span>`;
   html += `</div></div>`;
 
   // Tische nach Stockwerken gruppiert (Reihenfolge wie im Editor)
@@ -147,7 +161,8 @@ function renderGantt() {
   $('#gantt').innerHTML = html;
 
   const guests = S.planBookings.reduce((s, b) => s + b.guests, 0);
-  $('#plan-summary').innerHTML = `<strong>${esc(formatDateLong(S.planDate))}</strong><span class="muted"> · ${S.planBookings.length} Buchungen · ${guests} Gäste</span>`;
+  const h = planHours();
+  $('#plan-summary').innerHTML = `<strong>${esc(formatDateLong(S.planDate))}</strong>${h.closed ? ` <span class="pill pill-off">geschlossen · ${esc(h.reason)}</span>` : ''}<span class="muted"> · ${esc(rangesLabel(h.ranges))} · ${S.planBookings.length} Buchungen · ${guests} Gäste</span>`;
 }
 
 function setPlanDate(ds) {
@@ -206,6 +221,7 @@ function exportCsv() {
 let editor;
 let design;
 let menuEditor;
+let settingsEditor;
 let kitchen;
 
 // ------------------------------------------------------------ Buchung bearbeiten
@@ -231,8 +247,7 @@ function openEdit(booking, defaults = {}) {
           .join('')
       : S.tables.map(opt).join('');
   for (const k of ['tableId', 'date', 'start', 'end', 'guests', 'firstName', 'lastName', 'email']) eForm[k].value = b[k] ?? '';
-  eForm.start.min = eForm.end.min = S.config.open;
-  eForm.start.max = eForm.end.max = S.config.close;
+  setEditHours();
 
   $('#e-title').textContent = booking ? 'Buchung bearbeiten' : 'Neue Buchung';
   $('#e-sub').innerHTML = booking
@@ -305,6 +320,15 @@ function changeNewOrder(id, delta) {
   renderNewOrder();
 }
 
+/** Erlaubte Zeiten im Bearbeiten-Dialog = Öffnungszeiten des gewählten Tages. */
+function setEditHours() {
+  const h = dayHours(S.config.settings, eForm.date.value || S.planDate);
+  eForm.start.min = eForm.end.min = h.open;
+  eForm.start.max = eForm.end.max = h.close;
+  $('#e-closed').hidden = !h.closed;
+  $('#e-closed').textContent = `Hinweis: An diesem Tag ist geschlossen (${h.reason}). Admins können trotzdem buchen, z. B. für eine geschlossene Gesellschaft.`;
+}
+
 function closeEdit() {
   $('#edit-modal').hidden = true;
   S.editing = null;
@@ -341,8 +365,10 @@ function bindEvents() {
     if (editor.isDirty() && !confirm('Der Grundriss hat ungespeicherte Änderungen. Trotzdem abmelden und verwerfen?')) return;
     if (design.isDirty() && !confirm('Das Design hat ungespeicherte Änderungen. Trotzdem abmelden und verwerfen?')) return;
     if (menuEditor.isDirty() && !confirm('Die Speisekarte hat ungespeicherte Änderungen. Trotzdem abmelden und verwerfen?')) return;
+    if (settingsEditor.isDirty() && !confirm('Die Einstellungen haben ungespeicherte Änderungen. Trotzdem abmelden und verwerfen?')) return;
     design.discardSilently();
     menuEditor.discardSilently();
+    settingsEditor.discardSilently();
     editor.discardSilently();
     await call('/api/admin/logout', { method: 'POST' }).catch(() => {});
     showLogin();
@@ -363,8 +389,12 @@ function bindEvents() {
     if (!track) return;
     const r = track.getBoundingClientRect();
     const m = openMin() + ((e.clientX - r.left) / r.width) * (closeMin() - openMin());
-    const start = Math.min(closeMin() - 60, Math.floor(m / 30) * 30);
-    const end = Math.min(closeMin(), start + 120);
+    // Zeitfenster an der Klickposition (in einer Pause: das nächste danach, sonst das letzte)
+    const ranges = planHours().ranges.map((x) => [toMin(x.open), toMin(x.close)]);
+    const [open, close] = ranges.find(([, c]) => m < c) || ranges.at(-1);
+    const dur = S.config.settings.booking.defaultDuration;
+    const start = Math.max(open, Math.min(close - 60, Math.floor(m / 30) * 30));
+    const end = Math.min(close, start + dur);
     openEdit(null, { tableId: track.dataset.table, date: S.planDate, start: fromMin(start), end: fromMin(end) });
   });
 
@@ -423,6 +453,7 @@ function bindEvents() {
   });
   // Hinweise „nicht im Angebot“ an Datum/Uhrzeit anpassen
   eForm.addEventListener('change', (e) => {
+    if (e.target === eForm.date) setEditHours();
     if (!S.editing && S.newOrder?.menu && (e.target === eForm.date || e.target === eForm.start)) renderNewOrder();
   });
   $('#e-delete').addEventListener('click', async () => {
@@ -456,7 +487,15 @@ async function init() {
     },
   });
   menuEditor = createMenuEditor({ api, call, toast, onSaved: () => {} });
-  kitchen = createKitchen({ call, openEdit });
+  kitchen = createKitchen({ call, openEdit, prepMinutes: () => S.config.settings.preorder.prepMinutes });
+  settingsEditor = createSettingsEditor({
+    call,
+    toast,
+    getSettings: () => S.config.settings,
+    onSaved: (settings) => {
+      S.config.settings = settings;
+    },
+  });
   design = createDesignEditor({
     api,
     call,
