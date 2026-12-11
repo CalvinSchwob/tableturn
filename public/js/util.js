@@ -75,7 +75,7 @@ export function withTenant(url) {
 export async function api(path, { method = 'GET', body, token } = {}) {
   if ((await backendMode()) === 'demo') {
     const { mockRequest } = await import('./mock.js');
-    const { status, data } = mockRequest(method, path, body, token, tenantSlug());
+    const { status, data } = await mockRequest(method, path, body, token, tenantSlug());
     if (status >= 400) {
       const err = new Error(data.error || `Fehler ${status}`);
       err.status = status;

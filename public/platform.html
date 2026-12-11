@@ -13,6 +13,7 @@
   <header class="topbar">
     <a class="brand" href="platform.html"><span class="logo">◎</span>tableturn <span class="badge">Plattform</span></a>
     <nav>
+      <span class="pill" id="db-conn" hidden></span>
       <button type="button" id="logout" class="btn ghost small" hidden>Abmelden</button>
     </nav>
   </header>
@@ -40,6 +41,7 @@
           <tbody id="tenant-rows"></tbody>
         </table>
       </div>
+      <section class="card db-panel" id="main-db"></section>
     </section>
   </main>
 
@@ -78,6 +80,7 @@
             <span class="grow"></span>
             <button type="button" class="btn danger" id="t-delete">Firma löschen</button>
           </div>
+          <div class="db-panel" id="t-db"></div>
         </div>
       </div>
     </div>

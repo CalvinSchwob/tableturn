@@ -2,13 +2,12 @@
 // Daten werden in localStorage gespeichert – also nur in diesem Browser sichtbar.
 // Wird automatisch aktiv, wenn kein Server erreichbar ist (z. B. auf GitHub Pages).
 
-import { handleApi, seedDb, newToken } from './core.js';
+import { handleApi, seedDb } from './core.js';
+import { createMemoryStore } from './store-memory.js';
 
 const DB_KEY = 'tableturn-demo-db';
-const SESSION_KEY = 'tableturn-demo-sessions';
 const DEMO_PASSWORD = 'admin'; // Startpasswort des Demo-Restaurants
 const PLATFORM_PASSWORD = 'platform';
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 function readJson(key) {
   try {
@@ -24,54 +23,32 @@ const demoHash = (pw) => `demo$${pw}`;
 
 function loadDb() {
   const db = readJson(DB_KEY);
-  // neues Format { tenants } oder älteres (ein Restaurant) – core.js stellt Letzteres automatisch um
+  // neues Format { tenants } oder älteres (ein Restaurant) – migrateRoot (core.js) stellt Letzteres automatisch um
   if (db && (Array.isArray(db.tenants) || (Array.isArray(db.tables) && Array.isArray(db.bookings)))) return db;
-  const fresh = seedDb(demoHash(DEMO_PASSWORD));
-  localStorage.setItem(DB_KEY, JSON.stringify(fresh));
-  return fresh;
+  return seedDb(demoHash(DEMO_PASSWORD));
 }
 
-const sessions = () => readJson(SESSION_KEY) || {};
-const saveSessions = (s) => localStorage.setItem(SESSION_KEY, JSON.stringify(s));
-
-// Gleiche Schnittstelle wie im Server (siehe core.handleApi)
+// Gleiche Schnittstelle wie im Server (siehe core.handleApi); Sitzungen liegen im Store
 const auth = {
-  defaultAdminPassword: DEMO_PASSWORD,
   hashPassword: demoHash,
   verifyPassword: (pw, stored) => demoHash(pw) === stored,
   platformLogin: (pw) => pw === PLATFORM_PASSWORD,
-  createSession(info) {
-    const token = newToken();
-    saveSessions({ ...sessions(), [token]: { ...info, exp: Date.now() + SESSION_TTL_MS } });
-    return token;
-  },
-  session(token) {
-    const s = sessions()[token];
-    return s && s.exp > Date.now() ? s : null;
-  },
-  logout(token) {
-    const s = sessions();
-    delete s[token];
-    saveSessions(s);
-  },
-  revokeTenant(tenantId, { includeSupport = false } = {}) {
-    const s = sessions();
-    for (const [t, x] of Object.entries(s)) if (x.tenantId === tenantId && (includeSupport || x.via !== 'platform')) delete s[t];
-    saveSessions(s);
-  },
 };
 
-export function mockRequest(method, path, body, token, tenant) {
+/** Wie ein Server-Aufruf: gleicher Code (core.js) auf einem Store über localStorage. */
+export async function mockRequest(method, path, body, token, tenant) {
   const url = new URL(path, 'http://demo.local');
-  const db = loadDb();
-  const result = handleApi(db, { method, path: url.pathname, query: url.searchParams, body: body || {}, token: token || null, tenant: tenant || null }, auth);
-  if (result.changed) localStorage.setItem(DB_KEY, JSON.stringify(db));
+  const root = loadDb(); // bei jeder Anfrage neu lesen – andere Tabs können geändert haben
+  const save = () => localStorage.setItem(DB_KEY, JSON.stringify(root));
+  const store = createMemoryStore(root, { onChange: save, hashPassword: demoHash, defaultPassword: DEMO_PASSWORD });
+  if (!localStorage.getItem(DB_KEY)) save();
+  const result = await handleApi(store, { method, path: url.pathname, query: url.searchParams, body: body || {}, token: token || null, tenant: tenant || null }, auth);
   return JSON.parse(JSON.stringify(result)); // Kopie, wie bei einer echten Netzwerkantwort
 }
 
 export function resetDemo() {
   localStorage.removeItem(DB_KEY);
-  localStorage.removeItem(SESSION_KEY);
+  localStorage.removeItem('tableturn-demo-sessions'); // älteres Format
   for (const k of Object.keys(sessionStorage)) if (k.startsWith('tt-')) sessionStorage.removeItem(k);
 }
 

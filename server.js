@@ -2,16 +2,20 @@
 
 /*
  * tableturn – Demo-Server für Tischreservierungen
- * Ohne externe Abhängigkeiten: Node.js http-Modul + JSON-Datei als Datenspeicher.
+ * Node.js http-Modul; Daten in MySQL (MYSQL_URL, siehe db/ und docs/architektur.md),
+ * ohne MYSQL_URL in der JSON-Datei data/db.json.
  * Die Geschäftslogik liegt in public/js/core.js und wird auch vom Demo-Modus
  * im Browser (GitHub Pages) verwendet.
  *
  *   npm start                 -> http://localhost:3000           (Buchungsansicht, ?r=<kürzel> für eine bestimmte Firma)
  *                                http://localhost:3000/admin     (Admin-Tool eines Restaurants)
  *                                http://localhost:3000/platform  (Plattform-Verwaltung für tableturn)
- *   npm run reset             -> Datenbank mit Demo-Daten neu erzeugen
+ *   npm run reset             -> Datenbank mit Demo-Daten neu erzeugen (MySQL: alle Tabellen neu)
  *
- * Umgebungsvariablen: PORT (Standard 3000),
+ * Umgebungsvariablen (auch aus .env): PORT (Standard 3000),
+ *   MYSQL_URL         (z. B. mysql://user:pass@127.0.0.1:3306/tableturn – leer = JSON-Datei),
+ *   DB_SECRET_KEY     (Schlüssel für gespeicherte Zugangsdaten eigener Datenbank-Server der Restaurants – ohne: Funktion aus),
+ *   ALLOW_PRIVATE_DB_HOSTS=1 (interne Adressen wie 127.0.0.1 für eigene Server erlauben – nur für lokale Tests),
  *   ADMIN_PASSWORD    (Startpasswort des Demo-Restaurants, Standard "admin" – nur beim Anlegen/Umstellen der Datenbank verwendet),
  *   PLATFORM_PASSWORD (Passwort der Plattform-Verwaltung, Standard "platform"),
  *   APPLE_* / GOOGLE_WALLET_* (Wallet-Pässe, optional – siehe wallet.js)
@@ -27,36 +31,16 @@ const wallet = require('./wallet');
 const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin';
 const PLATFORM_PASSWORD = process.env.PLATFORM_PASSWORD || 'platform';
+const MYSQL_URL = process.env.MYSQL_URL || '';
+const ENV_FILE = process.env.ENV_FILE || path.join(__dirname, '.env'); // Ziel beim Wechsel des Standard-Servers (Tests: eigene Datei)
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 let core;
-let db;
-const sessions = new Map(); // token -> { exp, role: 'tenant'|'platform', tenantId?, via? }
+let store; // Datenzugriff – MySQL (db/store-mysql.js) oder JSON-Datei (public/js/store-memory.js)
 
-// ---------------------------------------------------------------- Persistenz
-
-function save() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-  fs.renameSync(tmp, DB_FILE);
-}
-
-function load() {
-  const reset = process.argv.includes('--reset');
-  if (!reset && fs.existsSync(DB_FILE)) {
-    db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-  } else {
-    db = core.seedDb(auth.hashPassword(ADMIN_PASSWORD));
-    save();
-    console.log(reset ? 'Datenbank zurückgesetzt.' : 'Neue Datenbank mit Demo-Daten angelegt.');
-  }
-}
-
-// ---------------------------------------------------------------- Passwörter & Sitzungen
+// ---------------------------------------------------------------- Passwörter
 
 /** Vergleich in konstanter Zeit (verhindert Rückschlüsse über die Antwortzeit). */
 function safeEqual(a, b) {
@@ -65,9 +49,8 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-// Schnittstelle, die core.handleApi erwartet (siehe dort)
+// Schnittstelle, die core.handleApi erwartet (Sitzungen liegen im Store)
 const auth = {
-  defaultAdminPassword: ADMIN_PASSWORD,
   /** Passwort-Hash im Format "scrypt$<salt>$<hash>" – Klartext-Passwörter werden nie gespeichert. */
   hashPassword(password) {
     const salt = crypto.randomBytes(16);
@@ -83,25 +66,65 @@ const auth = {
   platformLogin(password) {
     return safeEqual(password, PLATFORM_PASSWORD);
   },
-  createSession(info) {
-    const token = core.newToken();
-    sessions.set(token, { ...info, exp: Date.now() + SESSION_TTL_MS });
-    return token;
-  },
-  session(token) {
-    const s = sessions.get(token);
-    if (s && s.exp > Date.now()) return s;
-    sessions.delete(token);
-    return null;
-  },
-  logout(token) {
-    sessions.delete(token);
-  },
-  /** Sitzungen einer Firma beenden (Passwort-Reset, Sperre); Support-Zugriffe nur beim Löschen. */
-  revokeTenant(tenantId, { includeSupport = false } = {}) {
-    for (const [token, s] of sessions) if (s.tenantId === tenantId && (includeSupport || s.via !== 'platform')) sessions.delete(token);
-  },
 };
+
+// ---------------------------------------------------------------- Datenspeicher
+
+/** Neuer Standard-Server (Plattform): MYSQL_URL in .env ersetzen, damit er auch nach einem Neustart gilt. */
+async function saveMysqlUrl(url) {
+  const old = fs.existsSync(ENV_FILE) ? fs.readFileSync(ENV_FILE, 'utf8') : '';
+  const line = `MYSQL_URL=${url}`;
+  const next = /^MYSQL_URL=.*$/m.test(old) ? old.replace(/^MYSQL_URL=.*$/m, () => line) : `${old}${old && !old.endsWith('\n') ? '\n' : ''}${line}\n`;
+  fs.writeFileSync(ENV_FILE + '.tmp', next);
+  fs.renameSync(ENV_FILE + '.tmp', ENV_FILE);
+  process.env.MYSQL_URL = url;
+  console.log(`Standard-Datenbank gewechselt, gespeichert in ${ENV_FILE}: ${url.replace(/:[^:@/]*@/, ':***@')}`);
+}
+
+/**
+ * MYSQL_URL gesetzt -> MySQL: Schema anlegen; bei --reset alles neu, bei leerer Datenbank
+ * data/db.json übernehmen (Umzug) oder Demo-Daten anlegen. Sonst JSON-Datei data/db.json.
+ */
+async function openStore() {
+  const reset = process.argv.includes('--reset');
+  const readJson = () => (fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) : null);
+  if (MYSQL_URL) {
+    const { createMysqlStore } = require('./db/store-mysql');
+    const { createTenantRouter } = require('./db/tenant-db');
+    const s = await createMysqlStore(MYSQL_URL);
+    if (reset) await s.dropAll();
+    await s.migrate();
+    if (await s.isEmpty()) {
+      const json = !reset && readJson();
+      const root = json || core.seedDb(auth.hashPassword(ADMIN_PASSWORD));
+      core.migrateRoot(root, auth.hashPassword, ADMIN_PASSWORD);
+      await s.importRoot(root);
+      console.log(json ? `Daten aus ${DB_FILE} nach MySQL übernommen.` : 'MySQL-Datenbank mit Demo-Daten angelegt.');
+    }
+    console.log(`Datenspeicher: MySQL (${MYSQL_URL.replace(/:[^:@/]*@/, ':***@')})`);
+    // Restaurants mit eigenem Datenbank-Server: Anfragen dorthin weiterleiten
+    return createTenantRouter({
+      main: s,
+      mainUrl: MYSQL_URL,
+      secret: process.env.DB_SECRET_KEY,
+      allowPrivate: process.env.ALLOW_PRIVATE_DB_HOSTS === '1',
+      HttpError: core.HttpError,
+      onMainChange: saveMysqlUrl,
+    });
+  }
+  const json = !reset && readJson();
+  const root = json || core.seedDb(auth.hashPassword(ADMIN_PASSWORD));
+  const save = () => {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(root, null, 2));
+    fs.renameSync(DB_FILE + '.tmp', DB_FILE);
+  };
+  if (!json) console.log(reset ? 'Datenbank zurückgesetzt.' : 'Neue Datenbank mit Demo-Daten angelegt.');
+  const s = core.createMemoryStore(root, { onChange: save, hashPassword: auth.hashPassword, defaultPassword: ADMIN_PASSWORD });
+  if (!json) save();
+  console.log(`Datenspeicher: JSON-Datei ${DB_FILE} (MYSQL_URL nicht gesetzt)`);
+  return s;
+}
 
 // Schutz gegen Passwort-Raten: nach 10 Fehlversuchen pro IP 15 Minuten Sperre für Anmeldungen
 const LOGIN_MAX_FAILS = 10;
@@ -189,17 +212,17 @@ function serveStatic(req, res, url) {
  * Wallet-Pass einer Buchung: GET /api/wallet/apple|google?r=<firma>&code=<Buchungscode>&name=<Nachname>.
  * Wird per Link aufgerufen (kein X-Tenant-Header möglich), daher die Firma als ?r=.
  */
-function sendWallet(res, kind, q) {
+async function sendWallet(res, kind, q) {
   const text = (status, msg) => {
     res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end(msg);
   };
   if (!wallet.status()[kind]) return text(404, `${kind === 'apple' ? 'Apple' : 'Google'} Wallet ist auf diesem Server nicht eingerichtet.`);
-  const get = (path, query = new URLSearchParams()) => core.handleApi(db, { method: 'GET', path, query, body: {}, token: null, tenant: q.get('r') || null }, auth);
-  const found = get('/api/bookings/lookup', q);
+  const get = (path, query = new URLSearchParams()) => core.handleApi(store, { method: 'GET', path, query, body: {}, token: null, tenant: q.get('r') || null }, auth);
+  const found = await get('/api/bookings/lookup', q);
   if (found.status !== 200) return text(found.status, found.data.error);
-  const config = get('/api/config').data;
-  const { colors } = get('/api/theme').data.theme;
+  const config = (await get('/api/config')).data;
+  const { colors } = (await get('/api/theme')).data.theme;
   const info = { restaurant: config.restaurant, contact: config.settings.contact, color: colors.header, textColor: colors.headerText };
   const b = found.data.booking;
   if (kind === 'google') {
@@ -230,9 +253,8 @@ async function handleRequest(req, res) {
     const body = req.method === 'POST' || req.method === 'PUT' ? await readBody(req) : {};
     // Firma (Mandant) aus dem Header X-Tenant – kommt aus ?r=… der aufrufenden Seite
     const tenant = String(req.headers['x-tenant'] || '').toLowerCase() || null;
-    const result = core.handleApi(db, { method: req.method, path: url.pathname, query: url.searchParams, body, token: m && m[1], tenant }, auth);
+    const result = await core.handleApi(store, { method: req.method, path: url.pathname, query: url.searchParams, body, token: m && m[1], tenant }, auth);
     if (isLogin) recordLogin(ip, result.status < 400);
-    if (result.changed) save();
     send(res, result.status, result.data);
   } catch (err) {
     if (core && err instanceof core.HttpError) return send(res, err.status, { error: err.message });
@@ -242,8 +264,9 @@ async function handleRequest(req, res) {
 }
 
 async function main() {
-  core = await import(pathToFileURL(path.join(PUBLIC_DIR, 'js', 'core.js')).href);
-  load();
+  const mod = (f) => import(pathToFileURL(path.join(PUBLIC_DIR, 'js', f)).href);
+  core = { ...(await mod('core.js')), ...(await mod('store-memory.js')) };
+  store = await openStore();
   http.createServer(handleRequest).listen(PORT, () => {
     console.log(`tableturn läuft auf  http://localhost:${PORT}`);
     console.log(`Admin-Tool:          http://localhost:${PORT}/admin     (Demo-Restaurant, Startpasswort: ${ADMIN_PASSWORD === 'admin' ? 'admin' : '***'})`);
@@ -251,4 +274,7 @@ async function main() {
   });
 }
 
-main();
+main().catch((err) => {
+  console.error(err.message || err);
+  process.exit(1);
+});

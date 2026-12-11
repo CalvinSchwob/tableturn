@@ -2,6 +2,7 @@
 // Spricht nur /api/platform/* an; Buchungen, Speisekarte, Einstellungen usw. einer Firma werden
 // per Support-Zugriff direkt in deren Admin-Panel bearbeitet (gleiche Oberfläche wie beim Restaurant).
 import { api, esc } from './util.js';
+import { createDatabasePanel } from './database-admin.js';
 
 const $ = (s) => document.querySelector(s);
 const TOKEN_KEY = 'tt-platform-token';
@@ -45,14 +46,35 @@ function showLogin(msg = '') {
   for (const m of document.querySelectorAll('.modal-backdrop')) m.hidden = true;
   $('#app-view').hidden = true;
   $('#logout').hidden = true;
+  $('#db-conn').hidden = true;
   $('#login-view').hidden = false;
   $('#login-error').textContent = msg;
   $('#login-error').hidden = !msg;
   $('#login-form').password.focus();
 }
 
+// Datenbank-Server: Standard-Server der Plattform und je Firma
+/** Aktuelle Verbindung des Standard-Servers dauerhaft in der Kopfzeile zeigen. */
+function showDbConn(info) {
+  const s = info?.server;
+  $('#db-conn').hidden = !s;
+  if (s) {
+    $('#db-conn').textContent = `DB: ${s.host}:${s.port}/${s.database}`;
+    $('#db-conn').title = `Verbunden mit ${s.host}:${s.port}, Datenbank ${s.database}, Benutzer ${s.user}`;
+  }
+}
+const mainDb = createDatabasePanel($('#main-db'), {
+  call,
+  toast,
+  path: '/api/platform/database',
+  scope: 'main',
+  onMoved: () => showLogin('Standard-Datenbank gewechselt – bitte neu anmelden.'),
+});
+const tenantDb = createDatabasePanel($('#t-db'), { call, toast, path: () => `/api/platform/tenants/${P.current.id}/database`, scope: 'tenant', who: 'Die', onMoved: () => Promise.all([load(), mainDb.load().then(showDbConn)]) });
+
 async function enterApp() {
   await load();
+  mainDb.load().then(showDbConn);
   $('#login-view').hidden = true;
   $('#app-view').hidden = false;
   $('#logout').hidden = false;
@@ -73,7 +95,9 @@ function render() {
   $('#tenant-rows').innerHTML = list.length
     ? list.map((t) => `
       <tr data-id="${esc(t.id)}">
-        <td><b>${esc(t.name)}</b><br><small class="muted">${esc(t.slug)}</small></td>
+        <td><b>${esc(t.name)}</b><br><small class="muted">${esc(t.slug)}</small>
+          ${t.ownDatabase ? `<br><small class="pill" title="${esc(t.database ? `${t.database.host}:${t.database.port}/${t.database.database}` : '')}">eigener DB-Server</small>` : ''}
+          ${t.databaseError ? '<br><small class="pill pill-off">⚠ Datenbank nicht erreichbar</small>' : ''}</td>
         <td>${t.status === 'active' ? '<span class="pill">aktiv</span>' : '<span class="pill pill-off">gesperrt</span>'}
           ${t.mustChangePassword ? '<br><small class="muted">Startpasswort</small>' : ''}</td>
         <td>${esc(t.contact.email || '–')}<br><small class="muted">${esc(t.contact.phone || '')}</small></td>
@@ -109,6 +133,7 @@ function openTenant(t) {
       <div><b>${t.tables}</b><small>Tische (${t.seats} Plätze)</small></div>`;
     $('#t-booking').href = tenantUrl('index.html', t.slug);
     $('#t-status').textContent = t.status === 'active' ? 'Sperren' : 'Wieder freischalten';
+    tenantDb.load();
   }
   $('#t-modal').hidden = false;
   f.name.focus();

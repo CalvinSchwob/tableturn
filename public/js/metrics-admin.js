@@ -2,7 +2,7 @@
 // und einer freien Auswertung (Pivot: Kennzahl × Zeilen × Spalten) mit gespeicherten Berichten und CSV-Export.
 // Die Berechnung steckt in metrics.js; hier nur Laden, Filter und Darstellung (HTML/CSS, ohne Diagramm-Bibliothek).
 
-import { esc, dateStr, addDays, tenantSlug } from './util.js';
+import { esc, dateStr, addDays } from './util.js';
 import { DEFAULT_SETTINGS } from './settings.js';
 import { buildFacts, pivot, previousRange, daysBetween, DIMENSIONS, MEASURES, dimLabel } from './metrics.js';
 
@@ -22,9 +22,6 @@ const PRESETS = [
   { name: 'Meistbestellte Gerichte (Stück)', measure: 'qty', rows: 'item', cols: '', view: 'bar' },
   { name: 'Umsatz je Gast nach Gruppengröße', measure: 'revenuePerGuest', rows: 'group', cols: '', view: 'bar' },
 ];
-// shortcut: Berichte liegen nur im Browser (localStorage) – bei mehreren Mitarbeitern/Geräten serverseitig speichern
-const REPORTS_KEY = `tt-reports:${tenantSlug()}`;
-const savedReports = () => JSON.parse(localStorage.getItem(REPORTS_KEY) || '[]');
 
 // Sequenzielle Blau-Skala (hell = wenig, dunkel = viel) für die Heatmaps
 const HEAT = ['#eef5fe', '#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#1b64be', '#0e3d7e'];
@@ -36,7 +33,13 @@ const heat = (v, max) => {
 
 /** @param {{call:Function, tables:()=>object[], floors:()=>object[], settings:()=>object}} ctx */
 export function createMetrics(ctx) {
-  const X = { range: '30', from: '', to: '', floor: '', trend: 'revenue', tableSort: ['revenue', -1], facts: null, prev: null, pv: { ...PRESETS[0] } };
+  const X = { range: '30', from: '', to: '', floor: '', trend: 'revenue', tableSort: ['revenue', -1], facts: null, prev: null, pv: { ...PRESETS[0] }, reports: [] };
+  // gespeicherte Berichte der Firma (Datenbank, /api/admin/reports)
+  const savedReports = () => X.reports;
+  const loadReports = async () => {
+    X.reports = (await ctx.call('/api/admin/reports')).reports;
+    fillPivotControls();
+  };
 
   // ------------------------------------------------------------ Zeitraum & Daten
 
@@ -63,7 +66,7 @@ export function createMetrics(ctx) {
     }
     const [pFrom, pTo] = previousRange(X.from, X.to);
     // shortcut: alle Buchungen des Zeitraums werden im Browser ausgewertet – bei sehr vielen Buchungen serverseitig aggregieren
-    const { bookings } = await ctx.call(`/api/admin/bookings?from=${pFrom}&to=${X.to}`);
+    const [{ bookings }] = await Promise.all([ctx.call(`/api/admin/bookings?from=${pFrom}&to=${X.to}`), loadReports()]);
     const tables = ctx.tables().filter((t) => !X.floor || t.floorId === X.floor);
     const ids = new Set(tables.map((t) => t.id));
     const mine = bookings.filter((b) => ids.has(b.tableId));
@@ -280,22 +283,22 @@ export function createMetrics(ctx) {
     X.pv = { ...(v[0] === 'p' ? PRESETS : savedReports())[Number(v.slice(1))] };
     renderPivot();
   });
-  $('#pv-save').addEventListener('click', () => {
+  $('#pv-save').addEventListener('click', async () => {
     const name = prompt('Name des Berichts:', X.pv.name || `${MEASURES[X.pv.measure].label} je ${DIMENSIONS[X.pv.rows].label}`)?.trim();
     if (!name) return;
     const { measure, rows, cols, view } = X.pv;
-    const list = savedReports().filter((r) => r.name !== name);
-    localStorage.setItem(REPORTS_KEY, JSON.stringify([...list, { name, measure, rows, cols, view }].slice(-30)));
+    await ctx.call('/api/admin/reports', { method: 'POST', body: { name, measure, rows, cols, view } });
     X.pv = { ...X.pv, name };
-    fillPivotControls();
+    await loadReports();
     $('#pv-saved').value = `s${savedReports().findIndex((r) => r.name === name)}`;
     renderPivot();
   });
-  $('#pv-delete').addEventListener('click', () => {
+  $('#pv-delete').addEventListener('click', async () => {
     if (!confirm(`Bericht „${X.pv.name}“ löschen?`)) return;
-    localStorage.setItem(REPORTS_KEY, JSON.stringify(savedReports().filter((r) => r.name !== X.pv.name)));
+    const r = savedReports().find((x) => x.name === X.pv.name);
+    if (r) await ctx.call(`/api/admin/reports/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
     X.pv = { ...X.pv, name: '' };
-    fillPivotControls();
+    await loadReports();
     renderPivot();
   });
   $('#pv-csv').addEventListener('click', exportPivotCsv);

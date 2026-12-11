@@ -1,0 +1,121 @@
+// Vertragstest: JSON-Speicher (store-memory.js) und MySQL (store-mysql.js) müssen sich gleich verhalten.
+// Aufruf: npm test   (ohne MYSQL_URL wird nur der JSON-Speicher geprüft)
+// Legt in MySQL eine eigene Test-Firma an und löscht sie am Ende wieder – andere Firmen bleiben unberührt.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { randomBytes } from 'node:crypto';
+import { seedDb, migrateRoot } from '../public/js/core.js';
+import { createMemoryStore } from '../public/js/store-memory.js';
+
+const hash = (p) => `x$${p}`;
+const newId = () => randomBytes(8).toString('hex');
+const seeded = seedDb(hash('admin'));
+migrateRoot(seeded, hash, 'admin');
+const demo = seeded.tenants[0].data; // Demo-Restaurant mit ~70 Tagen Buchungen
+const copy = (v) => JSON.parse(JSON.stringify(v));
+// Werte, die je Speicher anders vergeben werden (Gast-Id), nicht vergleichen
+const norm = (list) => list.map(({ customerId, ...b }) => b);
+
+async function stores() {
+  const list = [['memory', createMemoryStore({ tenants: [] }, { hashPassword: hash, defaultPassword: 'admin' })]];
+  if (process.env.MYSQL_URL) {
+    const { createMysqlStore } = createRequire(import.meta.url)('./store-mysql.js');
+    const s = await createMysqlStore(process.env.MYSQL_URL);
+    await s.migrate();
+    list.push(['mysql', s]);
+  }
+  return list;
+}
+
+test('JSON- und MySQL-Speicher liefern dieselben Daten', async () => {
+  const results = {};
+  for (const [name, s] of await stores()) {
+    const id = newId();
+    const slug = `vertragstest-${id.slice(0, 8)}`;
+    await s.createTenant({ id, slug, name: demo.theme.brand.name, status: 'active', createdAt: new Date().toISOString(), passwordHash: hash('pw'), mustChangePassword: true }, copy(demo));
+    try {
+      const r = {};
+      r.tenant = (({ createdAt, slug: _s, ...t }) => t)(await s.getTenant({ slug }));
+      r.tenant.id = r.tenant.id === id;
+      r.settings = await s.getSettings(id);
+      r.theme = await s.getTheme(id);
+      r.menu = await s.getMenu(id);
+      r.plan = await s.getFloorplan(id);
+      const all = await s.listBookings(id);
+      r.bookings = norm(all);
+
+      // Neue Buchung, Doppelbuchung, Suche, Gäste
+      const b0 = all.find((b) => b.date >= '2000-01-01');
+      const nb = { ...copy(b0), id: 'vertragsbuchung1', code: 'TESTCODE', email: 'neu@example.org', lastName: 'Vertragsgast' };
+      delete nb.order;
+      delete nb.tableName;
+      delete nb.customerId;
+      r.conflict = await s.saveBooking(id, nb, { isNew: true }); // gleicher Tisch, gleiche Zeit -> false
+      nb.date = '2099-12-24';
+      r.saved = await s.saveBooking(id, nb, { isNew: true });
+      r.found = norm([await s.findBooking(id, { code: 'TESTCODE', lastName: 'vertragsgast' })]);
+      r.search = (await s.listBookings(id, { q: 'vertragsgast' })).map((b) => b.code);
+      r.customers = (await s.listCustomers(id, { q: 'neu@example.org' })).map(({ id: _, createdAt, ...c }) => c);
+      await s.deleteBooking(id, nb.id);
+      r.afterDelete = await s.getBooking(id, nb.id);
+
+      // Berichte, Metafelder, Ereignisse, Sitzungen
+      await s.saveReport(id, { id: 'r1', name: 'A', measure: 'revenue', rows: 'week', cols: '', view: 'table' });
+      await s.saveReport(id, { id: 'r2', name: 'A', measure: 'guests', rows: 'week', cols: '', view: 'bar' }); // gleicher Name -> ersetzt
+      r.reports = await s.listReports(id);
+      await s.setMetafield(id, { ownerType: 'tenant', ownerId: id, namespace: 'app', key: 'k', type: 'json', value: '{"a":1}' });
+      await s.setMetafield(id, { ownerType: 'tenant', ownerId: id, namespace: 'app', key: 'k', type: 'json', value: '{"a":2}' });
+      r.metafields = (await s.listMetafields(id, { namespace: 'app' })).map(({ id: _, ownerId, createdAt, updatedAt, ...m }) => m);
+      await s.addEvent(id, { topic: 'bookings/create', subjectType: 'booking', subjectId: 'b1', actor: 'guest', payload: { x: 1 } });
+      r.events = (await s.listEvents(id, { topic: 'bookings/create' })).map(({ id: _, createdAt, ...e }) => e);
+      await s.createSession('tok-' + id, { role: 'tenant', tenantId: id }, new Date(Date.now() + 60_000));
+      r.session = await s.getSession('tok-' + id);
+      r.session.tenantId = r.session.tenantId === id;
+      await s.revokeSessions(id);
+      r.revoked = await s.getSession('tok-' + id);
+
+      // Gastkonten
+      const acc = { email: 'konto@example.org', firstName: 'Kim', lastName: 'Konto', passwordHash: 'x$pw' };
+      const cid = await s.createAccount(id, acc);
+      r.duplicate = await s.createAccount(id, { ...acc, firstName: 'Anders' }); // null, Name bleibt
+      const strip = (a) => a && (({ customerId, createdAt, lastLoginAt, ...x }) => ({ ...x, same: customerId === cid }))(a);
+      r.account = strip(await s.getAccount(id, { email: 'konto@example.org' }));
+      const ab = { ...nb, id: 'kontobuchung1', code: 'KONTO1', email: acc.email, firstName: 'Kim', lastName: 'Konto', accountId: cid };
+      r.accountSaved = await s.saveBooking(id, ab, { isNew: true });
+      await s.saveBooking(id, { ...ab, id: 'gastbuchung1', code: 'GAST1', start: '20:00', end: '21:00', firstName: 'Fremd', accountId: undefined }, { isNew: true });
+      r.accountBookings = (await s.listBookings(id, { accountId: cid })).map((b) => [b.code, b.accountId === cid]);
+      r.profileKept = strip(await s.getAccount(id, { customerId: cid }));
+      await s.updateAccount(id, cid, { firstName: 'Kimberly', lastName: 'Konto', passwordHash: 'x$neu', lastLoginAt: new Date().toISOString() });
+      r.updated = strip(await s.getAccount(id, { customerId: cid }));
+      await s.createSession('admin-' + id, { role: 'tenant', tenantId: id }, new Date(Date.now() + 60_000));
+      await s.createSession('gast-' + id, { role: 'customer', tenantId: id, customerId: cid }, new Date(Date.now() + 60_000));
+      r.customerSession = (({ tenantId, customerId, ...x }) => ({ ...x, same: customerId === cid }))(await s.getSession('gast-' + id));
+      await s.revokeSessions(id); // nur Admin-Sitzungen
+      r.afterAdminRevoke = [!!(await s.getSession('admin-' + id)), !!(await s.getSession('gast-' + id))];
+      await s.revokeSessions(id, { customerId: cid });
+      r.afterCustomerRevoke = !!(await s.getSession('gast-' + id));
+      results[name] = r;
+    } finally {
+      await s.deleteTenant(id);
+    }
+    assert.equal(await s.getTenant({ slug }), null);
+    if (name === 'mysql') await s.end();
+  }
+  const m = results.memory;
+  assert.equal(m.conflict, false);
+  assert.equal(m.saved, true);
+  assert.deepEqual(m.search, ['TESTCODE']);
+  assert.equal(m.reports.length, 1);
+  assert.equal(m.metafields[0].value, '{"a":2}');
+  assert.equal(m.revoked, null);
+  assert.equal(m.duplicate, null);
+  assert.deepEqual(m.accountBookings, [['KONTO1', true]]);
+  assert.equal(m.profileKept.firstName, 'Kim');
+  assert.equal(m.updated.firstName, 'Kimberly');
+  assert.equal(m.updated.passwordHash, 'x$neu');
+  assert.deepEqual(m.afterAdminRevoke, [false, true]);
+  assert.equal(m.afterCustomerRevoke, false);
+  if (results.mysql) for (const k of Object.keys(m)) assert.deepEqual(results.mysql[k], m[k], `Unterschied bei ${k}`);
+});

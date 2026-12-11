@@ -4,6 +4,7 @@ import { createDesignEditor } from './design.js';
 import { createMenuEditor } from './menu-admin.js';
 import { createKitchen } from './kitchen.js';
 import { createSettingsEditor } from './settings-admin.js';
+import { createDatabasePanel } from './database-admin.js';
 import { createMetrics } from './metrics-admin.js';
 import { dayHours, rangesLabel } from './settings.js';
 import { formatPrice, orderCount, orderSummary, orderListHtml, orderBreakdown, offerStatus } from './menu.js';
@@ -130,7 +131,7 @@ async function reloadCurrent() {
   else if (S.tab === 'design') await design.load();
   else if (S.tab === 'menu') await menuEditor.load();
   else if (S.tab === 'kitchen') await kitchen.load(() => S.tables);
-  else if (S.tab === 'settings') await settingsEditor.load();
+  else if (S.tab === 'settings') await Promise.all([settingsEditor.load(), dbPanel.load()]);
   else if (S.tab === 'stats') await metrics.load();
   else await editor.load();
 }
@@ -253,6 +254,7 @@ let editor;
 let design;
 let menuEditor;
 let settingsEditor;
+let dbPanel; // Datenbank-Server des Restaurants (Reiter „Einstellungen“)
 let kitchen;
 let metrics;
 
@@ -584,6 +586,7 @@ async function init() {
   menuEditor = createMenuEditor({ api, call, toast, onSaved: () => {} });
   kitchen = createKitchen({ call, openEdit, prepMinutes: () => S.config.settings.preorder.prepMinutes });
   metrics = createMetrics({ call, tables: () => S.tables, floors: () => S.floors, settings: () => S.config.settings });
+  dbPanel = createDatabasePanel($('#st-db'), { call, toast, path: '/api/admin/database', scope: 'tenant' });
   settingsEditor = createSettingsEditor({
     call,
     toast,
