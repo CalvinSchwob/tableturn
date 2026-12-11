@@ -5,6 +5,11 @@
 import { dateStr, esc, formatDateShort, nowMinutes, isBusyAt } from './util.js';
 import { LAYOUT_LIMITS, TABLE_LIMITS, ELEMENT_TYPES } from './core.js';
 import { ELEMENT_META, svgEl, drawLayout, drawTable, toSvgPoint, chairPositions } from './floorplan.js';
+import {
+  TABLE_SHAPES, TABLE_SHAPE_NAMES, PRESET_SHAPES, POLY_ELEMENT_TYPES, SHAPE_LIMITS,
+  tableOutline, tableOutlineAbs, normalizeTableShape, armRange, roomPreset, isSimplePolygon,
+  pointInPolygon, distToPolygon, polygonsIntersect, fitPoints, offsetPoints, rotatePoints, mirrorPoints, scalePoints,
+} from './shapes.js';
 
 const $ = (s) => document.querySelector(s);
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -12,6 +17,22 @@ const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const GRID = 10;
 const AREA_TYPES = ['room', 'terrace', 'service', 'bar'];
+const ROOM_SHAPES = [
+  ['rect', 'Rechteck'],
+  ['L', 'L-Form'],
+  ['U', 'U-Form'],
+  ['T', 'T-Form'],
+  ['chamfer', 'Abgeschrägt'],
+];
+// Standardmaße neuer Tische je Form
+const TABLE_DEFAULTS = {
+  round: { w: 70, h: 70, seats: 4 },
+  oval: { w: 120, h: 70, seats: 6 },
+  rect: { w: 100, h: 60, seats: 4 },
+  L: { w: 160, h: 140, seats: 6, arm: 60, rot: 0 },
+  U: { w: 200, h: 160, seats: 10, arm: 60, rot: 0 },
+  T: { w: 180, h: 160, seats: 7, arm: 60, rot: 0 },
+};
 
 /**
  * @param {{api:Function, call:Function, toast:(msg:string,type?:string,ms?:number)=>void,
@@ -24,6 +45,7 @@ export function createEditor(ctx) {
   const floorBar = $('#ed-floors');
 
   const E = {
+    vsel: null, // ausgewählter Eckpunkt (Index) bei Vielecken
     mode: 'tables', // 'tables' | 'layout'
     work: null, // Entwurf { floors, tables }
     floorId: null, // aktuell bearbeitetes Stockwerk
@@ -95,6 +117,7 @@ export function createEditor(ctx) {
   }
 
   function select(kind, id) {
+    if (E.sel?.kind !== kind || E.sel?.id !== id) E.vsel = null;
     E.sel = kind ? { kind, id } : null;
   }
 
@@ -129,7 +152,113 @@ export function createEditor(ctx) {
     }
   }
 
-  const minSize = (kind, it) => (kind === 'table' ? TABLE_LIMITS.minSize : ELEMENT_META[it.type].min);
+  const minSize = (kind, it) =>
+    kind === 'table' ? (PRESET_SHAPES.includes(it.shape) ? SHAPE_LIMITS.presetMin : TABLE_LIMITS.minSize) : ELEMENT_META[it.type].min;
+
+  // ---- Vielecke (frei geformte Räume und Tische)
+
+  /** Eckpunkte des Objekts (relativ zur Box) oder null, wenn es nicht frei bearbeitbar ist. */
+  function editablePoints(kind, it) {
+    if (kind === 'table') return it.shape === 'poly' ? it.points : null;
+    return POLY_ELEMENT_TYPES.includes(it.type) && Array.isArray(it.points) ? it.points : null;
+  }
+
+  /** Eckpunkte in Grundriss-Koordinaten */
+  function absPoints(kind, it) {
+    const b = boxOf(kind, it);
+    return offsetPoints(editablePoints(kind, it), b.x, b.y);
+  }
+
+  /** Neue absolute Eckpunkte übernehmen (Box wird angepasst). false, wenn die Form ungültig wäre. */
+  function setAbsPoints(kind, it, abs) {
+    if (!isSimplePolygon(abs)) return false;
+    const f = fitPoints(abs);
+    if (kind === 'table') {
+      const T = TABLE_LIMITS;
+      if (f.w < T.minSize || f.h < T.minSize || f.w > T.maxSize || f.h > T.maxSize) return false;
+      Object.assign(it, { w: f.w, h: f.h, x: f.x + f.w / 2, y: f.y + f.h / 2, points: f.points });
+    } else {
+      Object.assign(it, f);
+    }
+    return true;
+  }
+
+  /** Box-Größe ändern; Eckpunkte werden mitskaliert (orig: Punkte vor Beginn der Änderung). */
+  function resizeItem(kind, it, b, orig = editablePoints(kind, it), ow = it.w, oh = it.h) {
+    const before = clone(it);
+    applyBox(kind, it, b);
+    if (orig) {
+      it.points = scalePoints(orig, ow, oh, it.w, it.h);
+      // Zu stark gestaucht -> Eckpunkte fallen zusammen: Änderung nicht übernehmen
+      if (!isSimplePolygon(it.points)) {
+        for (const k of Object.keys(it)) delete it[k];
+        Object.assign(it, before);
+        return false;
+      }
+    }
+    if (kind === 'table') normalizeTableShape(it);
+    return true;
+  }
+
+  /** Um 90° im Uhrzeigersinn drehen (Mittelpunkt bleibt). */
+  function rotateSelected() {
+    const it = selected();
+    if (!it) return;
+    const kind = E.sel.kind;
+    if (kind === 'table' && it.shape === 'round') return;
+    pushUndo();
+    const pts = editablePoints(kind, it);
+    if (pts) it.points = rotatePoints(pts, it.w, it.h);
+    if (kind === 'table' && PRESET_SHAPES.includes(it.shape)) it.rot = ((it.rot || 0) + 90) % 360;
+    const b = boxOf(kind, it);
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+    [it.w, it.h] = [it.h, it.w];
+    if (kind === 'table') {
+      const { width, height } = L();
+      it.x = clamp(Math.round(cx), Math.ceil(it.w / 2), Math.max(Math.ceil(it.w / 2), width - Math.ceil(it.w / 2)));
+      it.y = clamp(Math.round(cy), Math.ceil(it.h / 2), Math.max(Math.ceil(it.h / 2), height - Math.ceil(it.h / 2)));
+      normalizeTableShape(it);
+    } else {
+      it.x = Math.round(cx - it.w / 2);
+      it.y = Math.round(cy - it.h / 2);
+    }
+    E.vsel = null;
+    changed();
+    renderPanel();
+  }
+
+  function mirrorSelected(axis) {
+    const it = selected();
+    const pts = it && editablePoints(E.sel.kind, it);
+    if (!pts) return;
+    pushUndo();
+    it.points = mirrorPoints(pts, it.w, it.h, axis);
+    E.vsel = null;
+    changed();
+  }
+
+  function removeVertex(i) {
+    const it = selected();
+    const pts = it && editablePoints(E.sel.kind, it);
+    if (!pts) return false;
+    if (pts.length <= 3) {
+      ctx.toast('Eine Form braucht mindestens 3 Eckpunkte.', 'error');
+      return true;
+    }
+    const abs = absPoints(E.sel.kind, it);
+    abs.splice(i, 1);
+    const snap = snapshot();
+    if (!setAbsPoints(E.sel.kind, it, abs)) {
+      ctx.toast('Ohne diesen Eckpunkt würde sich die Form selbst überschneiden.', 'error');
+      return true;
+    }
+    pushUndo(snap);
+    E.vsel = null;
+    changed();
+    renderPanel();
+    return true;
+  }
   const maxSize = (kind) => (kind === 'table' ? TABLE_LIMITS.maxSize : Infinity);
 
   function handlePos(b, h) {
@@ -142,7 +271,14 @@ export function createEditor(ctx) {
   const areaAt = (x, y) => areaAtFloor(L(), x, y);
   function areaAtFloor(floor, x, y) {
     const hits = floor.elements.filter(
-      (e) => ['room', 'terrace'].includes(e.type) && e.label && x >= e.x && x <= e.x + e.w && y >= e.y && y <= e.y + e.h
+      (e) =>
+        ['room', 'terrace'].includes(e.type) &&
+        e.label &&
+        x >= e.x &&
+        x <= e.x + e.w &&
+        y >= e.y &&
+        y <= e.y + e.h &&
+        (!Array.isArray(e.points) || pointInPolygon(offsetPoints(e.points, e.x, e.y), x, y))
     );
     hits.sort((a, b) => a.w * a.h - b.w * b.h);
     return hits[0]?.label || '';
@@ -158,21 +294,18 @@ export function createEditor(ctx) {
   // Tische, deren Tischplatte oder Stühle sich mit einem anderen Tisch überschneiden
   function overlappingTables() {
     const ids = new Set();
-    const items = floorTables().map((t) => ({ t, chairs: chairPositions(t).map(([x, y]) => [t.x + x, t.y + y]) }));
-    const inBody = (t, x, y, pad) =>
-      t.shape === 'round' ? Math.hypot(x - t.x, y - t.y) < t.w / 2 + pad : Math.abs(x - t.x) < t.w / 2 + pad && Math.abs(y - t.y) < t.h / 2 + pad;
+    const items = floorTables().map((t) => ({ t, outline: tableOutlineAbs(t), chairs: chairPositions(t).map(([x, y]) => [t.x + x, t.y + y]) }));
+    const inBody = (it, x, y, pad) => pointInPolygon(it.outline, x, y) || distToPolygon(it.outline, x, y) < pad;
+    const M = 30; // Platz für Stühle rund um die Tischplatte
     for (let i = 0; i < items.length; i++) {
       for (let j = i + 1; j < items.length; j++) {
         const a = items[i];
         const b = items[j];
-        const bodies =
-          a.t.shape === 'round' && b.t.shape === 'round'
-            ? Math.hypot(a.t.x - b.t.x, a.t.y - b.t.y) < (a.t.w + b.t.w) / 2
-            : Math.abs(a.t.x - b.t.x) < (a.t.w + b.t.w) / 2 && Math.abs(a.t.y - b.t.y) < (a.t.h + b.t.h) / 2;
+        if (Math.abs(a.t.x - b.t.x) > (a.t.w + b.t.w) / 2 + 2 * M || Math.abs(a.t.y - b.t.y) > (a.t.h + b.t.h) / 2 + 2 * M) continue;
         const hit =
-          bodies ||
-          a.chairs.some(([x, y]) => inBody(b.t, x, y, 5)) ||
-          b.chairs.some(([x, y]) => inBody(a.t, x, y, 5)) ||
+          polygonsIntersect(a.outline, b.outline) ||
+          a.chairs.some(([x, y]) => inBody(b, x, y, 5)) ||
+          b.chairs.some(([x, y]) => inBody(a, x, y, 5)) ||
           a.chairs.some(([x, y]) => b.chairs.some(([u, v]) => Math.hypot(x - u, y - v) < 16));
         if (hit) ids.add(a.t.id).add(b.t.id);
       }
@@ -229,6 +362,22 @@ export function createEditor(ctx) {
         const [x, y] = handlePos(b, h);
         svgEl('rect', { x: x - hs / 2, y: y - hs / 2, width: hs, height: hs, rx: 2, class: `handle h-${h}`, 'data-handle': h }, g);
       }
+      // Eckpunkte (ziehen / Doppelklick entfernt) und Kantenmitten (Klick fügt Eckpunkt ein)
+      if (editablePoints(E.sel.kind, it)) {
+        const abs = absPoints(E.sel.kind, it);
+        svgEl('polygon', { points: abs.map((p) => p.join(',')).join(' '), class: 'vertex-outline' }, g);
+        abs.forEach(([x1, y1], i) => {
+          const [x2, y2] = abs[(i + 1) % abs.length];
+          const m = svgEl('g', { class: 'mid-handle', 'data-mid': i }, g);
+          svgEl('title', {}, m).textContent = 'Klicken oder ziehen: Eckpunkt einfügen';
+          svgEl('circle', { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, r: hs * 0.45 }, m);
+          svgEl('path', { d: `M${(x1 + x2) / 2 - hs * 0.22} ${(y1 + y2) / 2}h${hs * 0.44}M${(x1 + x2) / 2} ${(y1 + y2) / 2 - hs * 0.22}v${hs * 0.44}` }, m);
+        });
+        abs.forEach(([x, y], i) => {
+          const v = svgEl('circle', { cx: x, cy: y, r: hs * 0.6, class: `vertex${E.vsel === i ? ' active' : ''}`, 'data-vertex': i }, g);
+          svgEl('title', {}, v).textContent = 'Eckpunkt ziehen · Doppelklick oder Entf entfernt ihn';
+        });
+      }
     }
   }
 
@@ -244,11 +393,28 @@ export function createEditor(ctx) {
       `<button type="button" class="add" data-add-floor title="Neues Stockwerk anlegen">＋ Stockwerk</button>`;
   }
 
+  // Kleines SVG-Symbol für eine Tisch- bzw. Raumform
+  function shapeIcon(shape) {
+    const pts = {
+      L: '2,2 7,2 7,11 16,11 16,16 2,16',
+      U: '2,2 6,2 6,11 12,11 12,2 16,2 16,16 2,16',
+      T: '2,2 16,2 16,7 11,7 11,16 7,16 7,7 2,7',
+      chamfer: '6,2 12,2 16,6 16,12 12,16 6,16 2,12 2,6',
+      rect: '2,4 16,4 16,14 2,14',
+      poly: '3,3 15,5 13,15 7,12 2,15',
+    }[shape];
+    const inner =
+      shape === 'round' ? '<circle cx="9" cy="9" r="7"/>' : shape === 'oval' ? '<ellipse cx="9" cy="9" rx="8" ry="5"/>' : `<polygon points="${pts}"/>`;
+    return `<svg class="shape-ico" viewBox="0 0 18 18" aria-hidden="true">${inner}</svg>`;
+  }
+
   function renderPalette() {
     if (E.mode === 'tables') {
       palette.innerHTML = `
-        <button type="button" class="btn ghost small" data-add-table="round">＋ Runder Tisch</button>
-        <button type="button" class="btn ghost small" data-add-table="rect">＋ Eckiger Tisch</button>
+        <span class="pal-caption muted small">Tisch hinzufügen:</span>
+        ${['round', 'oval', 'rect', 'L', 'U', 'T']
+          .map((sh) => `<button type="button" class="btn ghost small" data-add-table="${sh}" title="${TABLE_SHAPE_NAMES[sh]}en Tisch hinzufügen">${shapeIcon(sh)}${TABLE_SHAPE_NAMES[sh]}</button>`)
+          .join('')}
         <span class="ed-warn" id="ed-warn" hidden></span>
         <span class="legend"><span><i class="sw free"></i>Jetzt frei</span><span><i class="sw busy"></i>Jetzt belegt</span></span>`;
     } else {
@@ -366,14 +532,36 @@ export function createEditor(ctx) {
                 .join('')}</select></label>`
             : ''
         }
-        <label>Form<select data-f="shape">
-          <option value="round" ${t.shape === 'round' ? 'selected' : ''}>Rund</option>
-          <option value="rect" ${t.shape === 'rect' ? 'selected' : ''}>Eckig</option>
-        </select></label>
-        <div class="row2">
-          ${num('Breite', 'w', t.w, `min="${mn}" max="${mx}" step="5"`)}
-          ${num('Höhe', 'h', t.h, `min="${mn}" max="${mx}" step="5" ${t.shape === 'round' ? 'disabled title="Bei runden Tischen = Breite"' : ''}`)}
+        <div class="field">
+          <span>Form</span>
+          <div class="shape-picker" role="radiogroup" aria-label="Tischform">
+            ${TABLE_SHAPES.map(
+              (sh) => `<button type="button" role="radio" aria-checked="${t.shape === sh}" class="${t.shape === sh ? 'active' : ''}" data-shape="${sh}" title="${TABLE_SHAPE_NAMES[sh]}">${shapeIcon(sh)}<small>${TABLE_SHAPE_NAMES[sh]}</small></button>`
+            ).join('')}
+          </div>
         </div>
+        <div class="row2">
+          ${num('Breite', 'w', t.w, `min="${PRESET_SHAPES.includes(t.shape) ? SHAPE_LIMITS.presetMin : mn}" max="${mx}" step="5"`)}
+          ${num('Höhe', 'h', t.h, `min="${PRESET_SHAPES.includes(t.shape) ? SHAPE_LIMITS.presetMin : mn}" max="${mx}" step="5" ${t.shape === 'round' ? 'disabled title="Bei runden Tischen = Breite"' : ''}`)}
+        </div>
+        ${
+          PRESET_SHAPES.includes(t.shape)
+            ? `<div class="row2">${num('Schenkelbreite', 'arm', t.arm, `min="${armRange(t.w, t.h)[0]}" max="${armRange(t.w, t.h)[1]}" step="5"`)}
+                <div class="field"><span>Ausrichtung</span><button type="button" class="btn ghost small" data-act="rotate" title="Um 90° drehen (R)">⟳ Drehen</button></div></div>`
+            : t.shape !== 'round'
+              ? `<div class="shape-tools">
+                  <button type="button" class="btn ghost small" data-act="rotate" title="Um 90° drehen (R)">⟳ 90° drehen</button>
+                  ${t.shape === 'poly' ? '<button type="button" class="btn ghost small" data-act="mirror-x">⇋ Spiegeln</button><button type="button" class="btn ghost small" data-act="mirror-y">⇅ Spiegeln</button>' : ''}
+                </div>`
+              : ''
+        }
+        ${
+          t.shape === 'poly'
+            ? `<p class="note">${t.points.length} Eckpunkte – im Plan ziehen; <b>＋</b> auf einer Kante fügt einen Punkt ein, Doppelklick (oder Entf) entfernt den gewählten Punkt.</p>`
+            : PRESET_SHAPES.includes(t.shape)
+              ? '<p class="muted small">Stühle werden automatisch entlang der Tischkanten verteilt. Für eigene Eckpunkte „Freie Form“ wählen.</p>'
+              : ''
+        }
         <div class="row2">
           ${num('X (Mitte)', 'x', t.x, `min="0" max="${L().width}"`)}
           ${num('Y (Mitte)', 'y', t.y, `min="0" max="${L().height}"`)}
@@ -411,6 +599,11 @@ export function createEditor(ctx) {
           ${num('Breite', 'w', e.w, `min="${meta.min}" step="1"`)}
           ${num('Höhe', 'h', e.h, `min="${meta.min}" step="1"`)}
         </div>
+        ${POLY_ELEMENT_TYPES.includes(e.type) ? roomShapeTools(e) : ''}
+        <div class="shape-tools">
+          <button type="button" class="btn ghost small" data-act="rotate" title="Um 90° drehen (R)">⟳ 90° drehen</button>
+          ${Array.isArray(e.points) ? '<button type="button" class="btn ghost small" data-act="mirror-x">⇋ Spiegeln</button><button type="button" class="btn ghost small" data-act="mirror-y">⇅ Spiegeln</button>' : ''}
+        </div>
         <div class="form-actions">
           <button type="button" class="btn danger small" data-act="delete">Löschen</button>
           <span class="grow"></span>
@@ -418,6 +611,22 @@ export function createEditor(ctx) {
         </div>
       </div>
       <p class="muted small">${elementHint(e.type)}</p>`;
+  }
+
+  function roomShapeTools(e) {
+    const poly = Array.isArray(e.points);
+    return `<div class="field">
+        <span>Form</span>
+        <div class="shape-picker" aria-label="Form vorgeben">
+          ${ROOM_SHAPES.map(([k, label]) => `<button type="button" data-room-shape="${k}" class="${!poly && k === 'rect' ? 'active' : ''}" title="${label}">${shapeIcon(k)}<small>${label}</small></button>`).join('')}
+          <button type="button" data-room-shape="free" class="${poly ? 'active' : ''}" title="Eckpunkte frei bearbeiten">${shapeIcon('poly')}<small>Frei</small></button>
+        </div>
+      </div>
+      <p class="${poly ? 'note' : 'muted small'}">${
+        poly
+          ? `${e.points.length} Eckpunkte – im Plan ziehen; <b>＋</b> auf einer Kante fügt einen Punkt ein, Doppelklick (oder Entf) entfernt den gewählten Punkt. Eine Vorlage ersetzt die aktuelle Form.`
+          : 'Für nicht rechteckige Räume eine Vorlage wählen oder mit „Frei“ die Eckpunkte selbst setzen.'
+      }</p>`;
   }
 
   function elementHint(type) {
@@ -471,9 +680,7 @@ export function createEditor(ctx) {
       shape,
       x,
       y,
-      w: shape === 'round' ? 70 : 100,
-      h: shape === 'round' ? 70 : 60,
-      seats: 4,
+      ...TABLE_DEFAULTS[shape],
     };
     E.work.tables.push(t);
     select('table', t.id);
@@ -496,6 +703,48 @@ export function createEditor(ctx) {
     L().elements.push(e);
     select('el', e.id);
     refreshAll();
+  }
+
+  /** Tischform wechseln; die aktuelle Kontur wird bei „Freie Form“ als Startpunkt übernommen. */
+  function setTableShape(t, shape) {
+    if (t.shape === shape || !TABLE_SHAPES.includes(shape)) return;
+    pushUndo();
+    if (shape === 'poly') {
+      const src = t.shape === 'round' || t.shape === 'oval' ? tableOutline(t).filter((_, i) => i % 2 === 0) : tableOutline(t);
+      t.points = src.map(([x, y]) => [Math.round(x), Math.round(y)]);
+      t.w = Math.round(t.w);
+      t.h = Math.round(t.h);
+    } else if (PRESET_SHAPES.includes(shape)) {
+      const d = TABLE_DEFAULTS[shape];
+      if (!PRESET_SHAPES.includes(t.shape)) {
+        t.w = Math.max(t.w, d.w);
+        t.h = Math.max(t.h, d.h);
+        t.arm = d.arm;
+        t.rot = 0;
+      }
+    } else if (shape === 'round') {
+      t.w = t.h = Math.min(Math.max(t.w, t.h), TABLE_LIMITS.maxSize);
+    }
+    t.shape = shape;
+    normalizeTableShape(t);
+    const { width, height } = L();
+    t.x = clamp(t.x, Math.ceil(t.w / 2), Math.max(Math.ceil(t.w / 2), width - Math.ceil(t.w / 2)));
+    t.y = clamp(t.y, Math.ceil(t.h / 2), Math.max(Math.ceil(t.h / 2), height - Math.ceil(t.h / 2)));
+    E.vsel = null;
+    changed();
+    renderPanel();
+  }
+
+  /** Raumform per Vorlage setzen ('rect' = wieder rechteckig, 'free' = Rechteck mit 4 Eckpunkten). */
+  function setRoomShape(e, kind) {
+    pushUndo();
+    if (kind === 'rect') delete e.points;
+    else if (kind === 'free') {
+      if (!Array.isArray(e.points)) e.points = [[0, 0], [e.w, 0], [e.w, e.h], [0, e.h]];
+    } else e.points = roomPreset(kind, e.w, e.h);
+    E.vsel = null;
+    changed();
+    renderPanel();
   }
 
   function duplicate() {
@@ -737,8 +986,15 @@ export function createEditor(ctx) {
         if (raw === 'round') it.h = it.w;
       } else if (f === 'seats') it.seats = clamp(Math.round(n), T.minSeats, T.maxSeats);
       else if (f === 'w' || f === 'h') {
-        it[f] = clamp(Math.round(n), T.minSize, T.maxSize);
-        if (it.shape === 'round') it.h = it.w;
+        const b = boxOf('table', it);
+        b[f] = clamp(Math.round(n), minSize('table', it), T.maxSize);
+        if (it.shape === 'round') b.w = b.h = b[f];
+        b.x = it.x - b.w / 2; // Mittelpunkt beibehalten
+        b.y = it.y - b.h / 2;
+        resizeItem('table', it, b);
+      } else if (f === 'arm') {
+        it.arm = Math.round(n);
+        normalizeTableShape(it);
       } else if (f === 'x') it.x = clamp(Math.round(n), 0, L().width);
       else if (f === 'y') it.y = clamp(Math.round(n), 0, L().height);
       else if (f === 'floorId') {
@@ -753,8 +1009,14 @@ export function createEditor(ctx) {
       }
     } else {
       if (f === 'label') it.label = raw.slice(0, 40);
-      else if (f === 'type') it.type = raw;
-      else if (f === 'w' || f === 'h') it[f] = Math.max(ELEMENT_META[it.type].min, Math.round(n));
+      else if (f === 'type') {
+        it.type = raw;
+        if (!POLY_ELEMENT_TYPES.includes(raw)) delete it.points;
+      } else if (f === 'w' || f === 'h') {
+        const b = boxOf('el', it);
+        b[f] = Math.max(ELEMENT_META[it.type].min, Math.round(n));
+        resizeItem('el', it, b);
+      }
       else if (f === 'x' || f === 'y') it[f] = Math.round(n);
     }
     changed();
@@ -769,6 +1031,46 @@ export function createEditor(ctx) {
     const tableG = ev.target.closest('.tables [data-id]');
     const elG = ev.target.closest('[data-el-id]');
     const prevSel = JSON.stringify(E.sel);
+
+    // Eckpunkt ziehen bzw. auf einer Kantenmitte einen neuen Eckpunkt einfügen
+    const vtx = ev.target.closest('[data-vertex]');
+    const mid = ev.target.closest('[data-mid]');
+    if ((vtx || mid) && selected()) {
+      const it = selected();
+      const snap = snapshot();
+      let idx;
+      if (vtx) {
+        idx = Number(vtx.dataset.vertex);
+        // Doppelklick selbst erkennen: Das Overlay wird bei jedem Klick neu gezeichnet,
+        // daher kommt kein natives dblclick-Ereignis am Eckpunkt an.
+        const last = E.lastVertexDown;
+        E.lastVertexDown = { idx, time: ev.timeStamp };
+        if (last && last.idx === idx && ev.timeStamp - last.time < 450) {
+          E.lastVertexDown = null;
+          ev.preventDefault();
+          removeVertex(idx);
+          return;
+        }
+      } else {
+        const i = Number(mid.dataset.mid);
+        const abs = absPoints(E.sel.kind, it);
+        const [a, b] = [abs[i], abs[(i + 1) % abs.length]];
+        abs.splice(i + 1, 0, [Math.round((a[0] + b[0]) / 2), Math.round((a[1] + b[1]) / 2)]);
+        if (abs.length > (E.sel.kind === 'table' ? SHAPE_LIMITS.maxTablePoints : SHAPE_LIMITS.maxElementPoints)) {
+          ctx.toast('Maximale Anzahl an Eckpunkten erreicht.', 'error');
+          return;
+        }
+        setAbsPoints(E.sel.kind, it, abs);
+        idx = i + 1;
+      }
+      E.vsel = idx;
+      E.drag = { mode: 'vertex', idx, start: toSvgPoint(svg, ev), orig: absPoints(E.sel.kind, it), snap, moved: !vtx };
+      svg.setPointerCapture(ev.pointerId);
+      ev.preventDefault();
+      render();
+      if (!vtx) renderPanel();
+      return;
+    }
 
     let mode = 'move';
     if (handle && selected()) mode = 'resize';
@@ -787,9 +1089,13 @@ export function createEditor(ctx) {
       handle: handle?.dataset.handle,
       start: toSvgPoint(svg, ev),
       orig: boxOf(E.sel.kind, it),
+      origPoints: editablePoints(E.sel.kind, it),
+      origW: it.w,
+      origH: it.h,
       snap: snapshot(),
       moved: false,
     };
+    if (mode === 'move') E.vsel = null;
     svg.setPointerCapture(ev.pointerId);
     ev.preventDefault();
     if (JSON.stringify(E.sel) !== prevSel) {
@@ -806,6 +1112,21 @@ export function createEditor(ctx) {
     let dy = p.y - d.start.y;
     if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
     d.moved = true;
+
+    if (d.mode === 'vertex') {
+      const { width, height } = L();
+      let x = d.orig[d.idx][0] + dx;
+      let y = d.orig[d.idx][1] + dy;
+      if (E.snap && !ev.shiftKey) {
+        x = Math.round(x / GRID) * GRID; // Eckpunkte rasten absolut am Raster ein
+        y = Math.round(y / GRID) * GRID;
+      }
+      const abs = d.orig.map((p) => [...p]);
+      abs[d.idx] = [clamp(Math.round(x), 0, width), clamp(Math.round(y), 0, height)];
+      // Ungültige Formen (Selbstüberschneidung, zu groß) werden nicht übernommen
+      if (setAbsPoints(E.sel.kind, selected(), abs)) render();
+      return;
+    }
     if (E.snap && !ev.shiftKey) {
       dx = Math.round(dx / GRID) * GRID;
       dy = Math.round(dy / GRID) * GRID;
@@ -844,15 +1165,23 @@ export function createEditor(ctx) {
         w = h = s;
       }
     }
-    applyBox(kind, it, { x, y, w, h });
+    if (d.mode === 'move') applyBox(kind, it, { x, y, w, h });
+    else resizeItem(kind, it, { x, y, w, h }, d.origPoints, d.origW, d.origH);
     render();
   });
+
 
   function endDrag() {
     const d = E.drag;
     E.drag = null;
     if (!d || !d.moved) return;
     const it = selected();
+    if (d.mode === 'vertex') {
+      pushUndo(d.snap);
+      updateStatus();
+      renderPanel();
+      return;
+    }
     // Tisch in einen anderen Raum geschoben -> Bereich automatisch mitziehen
     if (E.sel.kind === 'table' && d.mode === 'move') {
       const before = areaAt(d.orig.x + d.orig.w / 2, d.orig.y + d.orig.h / 2);
@@ -906,6 +1235,9 @@ export function createEditor(ctx) {
       renderPanel(); // z. B. Höhe bei runden Tischen sperren, Beschriftungsfeld ein-/ausblenden
     } else if (t.type === 'number') {
       t.value = fieldValue(t.dataset.scope ? null : selected(), t.dataset.f); // korrigierten Wert anzeigen
+      const it = selected();
+      // Abhängige Grenzen (z. B. Schenkelbreite) bzw. Eckpunkt-Anzahl aktualisieren
+      if (it && ['w', 'h', 'arm'].includes(t.dataset.f) && (PRESET_SHAPES.includes(it.shape) || it.points)) renderPanel();
     }
     if (t.dataset.f === 'name') renderPanel();
   });
@@ -918,6 +1250,18 @@ export function createEditor(ctx) {
       it.seats = clamp(it.seats + Number(step.dataset.step), TABLE_LIMITS.minSeats, TABLE_LIMITS.maxSeats);
       changed();
       renderPanel();
+      return;
+    }
+    const shapeBtn = e.target.closest('[data-shape]');
+    if (shapeBtn) {
+      const it = selected();
+      if (it && E.sel.kind === 'table') setTableShape(it, shapeBtn.dataset.shape);
+      return;
+    }
+    const roomBtn = e.target.closest('[data-room-shape]');
+    if (roomBtn) {
+      const it = selected();
+      if (it && E.sel.kind === 'el') setRoomShape(it, roomBtn.dataset.roomShape);
       return;
     }
     const pick = e.target.closest('[data-pick]');
@@ -939,6 +1283,9 @@ export function createEditor(ctx) {
       refreshAll();
     } else if (act === 'delete') removeSelected();
     else if (act === 'duplicate') duplicate();
+    else if (act === 'rotate') rotateSelected();
+    else if (act === 'mirror-x') mirrorSelected('x');
+    else if (act === 'mirror-y') mirrorSelected('y');
     else if (act === 'floor-up') moveFloor(-1);
     else if (act === 'floor-down') moveFloor(1);
     else if (act === 'floor-dup') duplicateFloor();
@@ -965,7 +1312,14 @@ export function createEditor(ctx) {
       save();
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && E.sel) {
       e.preventDefault();
+      if (E.vsel !== null && removeVertex(E.vsel)) return;
       removeSelected();
+    } else if (key === 'r' && !mod && E.sel) {
+      e.preventDefault();
+      rotateSelected();
+    } else if (e.key === 'Escape' && E.vsel !== null) {
+      E.vsel = null;
+      render();
     } else if (e.key === 'Escape' && E.sel) {
       select(null);
       refreshAll();

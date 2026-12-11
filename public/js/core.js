@@ -11,6 +11,8 @@ export const CONFIG = {
   maxDaysAhead: 180,
 };
 
+import { TABLE_SHAPES, POLY_ELEMENT_TYPES, SHAPE_LIMITS, normalizeTableShape, validatePoints } from './shapes.js';
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 // Grundriss-Elemente (Reihenfolge = Zeichenreihenfolge von hinten nach vorne)
@@ -69,7 +71,7 @@ function seedTables() {
     T(7, 'round', 235, 420, 70, 70, 4, 'Gastraum'),
     T(8, 'round', 395, 100, 70, 70, 4, 'Gastraum'),
     T(9, 'round', 395, 260, 70, 70, 4, 'Gastraum'),
-    T(10, 'round', 395, 420, 70, 70, 4, 'Gastraum'),
+    T(10, 'oval', 395, 420, 110, 70, 6, 'Gastraum'),
     // Lange Tafel
     T(11, 'rect', 430, 560, 200, 60, 8, 'Gastraum'),
     // Nischen an der Bar
@@ -87,7 +89,7 @@ function seedTables() {
     T(21, 'round', 235, 110, 70, 70, 4, 'Galerie', 'f2'),
     T(22, 'round', 395, 110, 70, 70, 4, 'Galerie', 'f2'),
     T(23, 'round', 235, 290, 70, 70, 4, 'Galerie', 'f2'),
-    T(24, 'round', 395, 290, 70, 70, 4, 'Galerie', 'f2'),
+    { ...T(24, 'L', 420, 300, 150, 120, 6, 'Galerie', 'f2'), arm: 60, rot: 0 },
     T(25, 'rect', 330, 470, 220, 60, 10, 'Galerie', 'f2'),
     T(26, 'round', 800, 100, 56, 56, 2, 'Dachterrasse', 'f2'),
     T(27, 'round', 920, 100, 56, 56, 2, 'Dachterrasse', 'f2'),
@@ -151,7 +153,7 @@ export function seedLayout() {
     width: 1000,
     height: 670,
     elements: [
-      E('terrace', 730, 10, 260, 620, 'Terrasse'),
+      { ...E('terrace', 730, 10, 260, 620, 'Terrasse'), points: [[0, 0], [260, 0], [260, 540], [180, 620], [0, 620]] },
       E('room', 10, 10, 700, 620, 'Gastraum'),
       E('service', 540, 10, 170, 140, 'Küche'),
       E('bar', 560, 185, 130, 40, 'Bar'),
@@ -177,11 +179,12 @@ function seedFloors() {
       height: 670,
       elements: [
         E('terrace', 730, 10, 260, 320, 'Dachterrasse'),
-        E('room', 10, 10, 700, 620, 'Galerie'),
+        // Galerie mit abgeschrägter Ecke über dem Luftraum
+        { ...E('room', 10, 10, 700, 620, 'Galerie'), points: [[110, 0], [700, 0], [700, 620], [0, 620], [0, 110]] },
         E('service', 610, 560, 100, 70, 'WC'),
         E('service', 540, 10, 170, 100, 'Lager'),
         E('stairs', 20, 540, 90, 80, 'Treppe ▼'),
-        ...[55, 175, 295, 415].map((y) => E('window', 6, y, 8, 70)),
+        ...[175, 295, 415].map((y) => E('window', 6, y, 8, 70)),
         E('door', 704, 140, 32, 60),
       ],
     },
@@ -291,7 +294,7 @@ function buildBooking(db, input, existing, isAdmin) {
   return booking;
 }
 
-const FIELD_NAMES = { x: 'X', y: 'Y', w: 'Breite', h: 'Höhe', seats: 'Plätze', width: 'Grundfläche Breite', height: 'Grundfläche Höhe' };
+const FIELD_NAMES = { x: 'X', y: 'Y', w: 'Breite', h: 'Höhe', seats: 'Plätze', arm: 'Schenkelbreite', width: 'Grundfläche Breite', height: 'Grundfläche Höhe' };
 
 function intIn(value, min, max, key) {
   const v = Number(value);
@@ -312,7 +315,13 @@ function validateTable(input, existing, layout) {
   if (input.name !== undefined) t.name = str(input.name).slice(0, 20);
   if (input.area !== undefined) t.area = str(input.area).slice(0, 30);
   if (input.shape !== undefined) {
-    if (!['round', 'rect'].includes(input.shape)) throw new HttpError(400, 'Ungültige Tischform.');
+    if (!TABLE_SHAPES.includes(input.shape)) throw new HttpError(400, 'Ungültige Tischform.');
+    if (input.shape !== t.shape) {
+      // Formwechsel: Formangaben der alten Form verwerfen
+      delete t.arm;
+      delete t.rot;
+      delete t.points;
+    }
     t.shape = input.shape;
   }
   num('x', 0, layout.width);
@@ -320,10 +329,20 @@ function validateTable(input, existing, layout) {
   num('w', minSize, maxSize);
   num('h', minSize, maxSize);
   num('seats', minSeats, maxSeats);
+  if (input.arm !== undefined) t.arm = intIn(input.arm, 0, maxSize, 'arm');
+  if (input.rot !== undefined) t.rot = Number(input.rot);
+  if (input.points !== undefined) t.points = input.points;
 
   if (!t.name) throw new HttpError(400, 'Bitte für jeden Tisch einen Namen angeben.');
   if (t.x === undefined || t.y === undefined) throw new HttpError(400, `Tisch ${t.name}: Position fehlt.`);
-  if (t.shape === 'round') t.h = t.w;
+  normalizeTableShape(t);
+  if (t.shape === 'poly') {
+    try {
+      t.points = validatePoints(t.points, t.w, t.h, SHAPE_LIMITS.maxTablePoints);
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+  }
   return t;
 }
 
@@ -356,7 +375,7 @@ function validateFloor(input, ids) {
     let id = typeof e.id === 'string' && ID_RE.test(e.id) ? e.id : '';
     while (!id || ids.has(id)) id = 'e' + hex(4);
     ids.add(id);
-    return {
+    const el = {
       id,
       type: e.type,
       x: intIn(e.x, -L.maxW, width, 'x'),
@@ -365,6 +384,15 @@ function validateFloor(input, ids) {
       h: intIn(e.h, 2, L.maxH, 'h'),
       label: str(e.label).slice(0, 40),
     };
+    // Optionale Eckpunkte für nicht rechteckige Räume/Bereiche
+    if (e.points !== undefined && e.points !== null && POLY_ELEMENT_TYPES.includes(e.type)) {
+      try {
+        el.points = validatePoints(e.points, el.w, el.h, SHAPE_LIMITS.maxElementPoints);
+      } catch (err) {
+        throw new HttpError(400, `${name}${el.label ? ` (${el.label})` : ''}: ${err.message}`);
+      }
+    }
+    return el;
   });
   return { id: input.id, name, width, height, elements };
 }
