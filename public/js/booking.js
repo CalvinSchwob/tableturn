@@ -1,7 +1,8 @@
 import {
   api, toMin, fromMin, dateStr, addDays, nowMinutes, esc, formatDateLong,
-  monthLabel, durationLabel, isBusyAt, overlaps, withTenant,
+  monthLabel, durationLabel, isBusyAt, overlaps, withTenant, tenantSlug,
 } from './util.js';
+import { icsFor, googleCalendarUrl, pdfFor, download } from './ticket.js';
 import { renderFloor } from './floorplan.js';
 import { dayHours, isOpenAt, rangesLabel } from './settings.js';
 import { applyTheme, normalizeTheme } from './theme.js';
@@ -576,10 +577,41 @@ function showConfirmation(b) {
         : ''
     }
     ${contactHtml() ? `<p class="pass-contact">Fragen oder Änderungen? ${contactHtml()}</p>` : ''}
+    ${exportHtml(b)}
     <div class="confirm-actions">
       <button type="button" class="btn primary" data-close>Fertig</button>
     </div>`;
   setStep(4);
+  modal.confirmed = b;
+}
+
+// ------------------------------------------------------------ Bestätigung speichern (Kalender, Wallet, PDF)
+
+/** Angaben zum Restaurant für Kalender/PDF/Wallet. */
+const ticketInfo = () => ({ restaurant: state.config.restaurant, contact: settings().contact, color: state.theme?.colors?.header });
+
+/** Links zu Wallet-Pässen (Server prüft Buchungscode + Nachname). */
+const walletUrl = (kind, b) => `/api/wallet/${kind}?${new URLSearchParams({ r: tenantSlug(), code: b.code, name: b.lastName })}`;
+
+function exportHtml(b) {
+  const w = state.wallet || {};
+  // in der Design-Vorschau gibt es die Buchung nicht wirklich
+  const off = PREVIEW ? ' aria-disabled="true" tabindex="-1"' : '';
+  return `
+    <div class="pass-export" aria-label="Buchung speichern">
+      <button type="button" class="btn ghost small" data-export="ics">📅 Kalender (.ics)</button>
+      <a class="btn ghost small" href="${esc(googleCalendarUrl(b, ticketInfo()))}" target="_blank" rel="noopener"${off}>Google Kalender</a>
+      <button type="button" class="btn ghost small" data-export="pdf">📄 PDF</button>
+      ${w.apple ? `<a class="btn ghost small" href="${esc(walletUrl('apple', b))}"${off}>Apple Wallet</a>` : ''}
+      ${w.google ? `<a class="btn ghost small" href="${esc(walletUrl('google', b))}" target="_blank" rel="noopener"${off}>Google Wallet</a>` : ''}
+    </div>`;
+}
+
+function exportBooking(kind) {
+  const b = modal.confirmed;
+  if (!b) return;
+  if (kind === 'ics') download(icsFor(b, ticketInfo()), `reservierung-${b.code}.ics`, 'text/calendar;charset=utf-8');
+  else download(pdfFor(b, ticketInfo()), `reservierung-${b.code}.pdf`, 'application/pdf');
 }
 
 // ------------------------------------------------------------ Events
@@ -614,6 +646,11 @@ function bindEvents() {
   });
 
   $('#m-close').addEventListener('click', closeModal);
+  $('#m-confirm').addEventListener('click', (e) => {
+    const kind = e.target.closest('[data-export]')?.dataset.export;
+    if (kind) exportBooking(kind);
+    if (e.target.closest('[aria-disabled="true"]')) e.preventDefault();
+  });
   $('#modal').addEventListener('click', (e) => {
     if (e.target.id === 'modal' || e.target.closest('[data-close]')) closeModal();
   });
@@ -818,6 +855,8 @@ async function init() {
     document.documentElement.classList.remove('theme-loading');
   }
   setData(await api('/api/tables'));
+  // Welche Wallet-Pässe bietet der Server an? (Demo-Modus: keine)
+  state.wallet = await api('/api/wallet').catch(() => ({}));
 
   const maxSeats = Math.max(...state.tables.map((t) => t.seats), 1);
   $('#f-guests').innerHTML = Array.from({ length: maxSeats }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('');

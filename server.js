@@ -13,7 +13,8 @@
  *
  * Umgebungsvariablen: PORT (Standard 3000),
  *   ADMIN_PASSWORD    (Startpasswort des Demo-Restaurants, Standard "admin" – nur beim Anlegen/Umstellen der Datenbank verwendet),
- *   PLATFORM_PASSWORD (Passwort der Plattform-Verwaltung, Standard "platform")
+ *   PLATFORM_PASSWORD (Passwort der Plattform-Verwaltung, Standard "platform"),
+ *   APPLE_* / GOOGLE_WALLET_* (Wallet-Pässe, optional – siehe wallet.js)
  */
 
 const http = require('http');
@@ -21,6 +22,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
+const wallet = require('./wallet');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin';
@@ -183,10 +185,42 @@ function serveStatic(req, res, url) {
   });
 }
 
+/**
+ * Wallet-Pass einer Buchung: GET /api/wallet/apple|google?r=<firma>&code=<Buchungscode>&name=<Nachname>.
+ * Wird per Link aufgerufen (kein X-Tenant-Header möglich), daher die Firma als ?r=.
+ */
+function sendWallet(res, kind, q) {
+  const text = (status, msg) => {
+    res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(msg);
+  };
+  if (!wallet.status()[kind]) return text(404, `${kind === 'apple' ? 'Apple' : 'Google'} Wallet ist auf diesem Server nicht eingerichtet.`);
+  const get = (path, query = new URLSearchParams()) => core.handleApi(db, { method: 'GET', path, query, body: {}, token: null, tenant: q.get('r') || null }, auth);
+  const found = get('/api/bookings/lookup', q);
+  if (found.status !== 200) return text(found.status, found.data.error);
+  const config = get('/api/config').data;
+  const { colors } = get('/api/theme').data.theme;
+  const info = { restaurant: config.restaurant, contact: config.settings.contact, color: colors.header, textColor: colors.headerText };
+  const b = found.data.booking;
+  if (kind === 'google') {
+    res.writeHead(302, { Location: wallet.googleSaveUrl(b, info), 'Cache-Control': 'no-store' });
+    return res.end();
+  }
+  res.writeHead(200, {
+    'Content-Type': 'application/vnd.apple.pkpass',
+    'Content-Disposition': `attachment; filename="reservierung-${b.code}.pkpass"`,
+    'Cache-Control': 'no-store',
+  });
+  res.end(wallet.applePass(b, info));
+}
+
 async function handleRequest(req, res) {
   try {
     const url = new URL(req.url, 'http://localhost');
     if (!url.pathname.startsWith('/api/')) return serveStatic(req, res, url);
+    if (req.method === 'GET' && url.pathname === '/api/wallet') return send(res, 200, wallet.status());
+    const w = req.method === 'GET' && /^\/api\/wallet\/(apple|google)$/.exec(url.pathname);
+    if (w) return sendWallet(res, w[1], url.searchParams);
 
     const isLogin = req.method === 'POST' && url.pathname.endsWith('/login');
     const ip = req.socket.remoteAddress;

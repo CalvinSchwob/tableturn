@@ -835,6 +835,15 @@ function route(db, { method, path: p, query: q, body = {}, token, isAdmin }, aut
     return ok({ tableId: table.id, month, days });
   }
 
+  // Eigene Buchung abrufen (für Wallet-Pass, PDF, Kalender) – wie bei Airlines mit Buchungscode + Nachname
+  if (method === 'GET' && p === '/api/bookings/lookup') {
+    const code = str(q.get('code')).toUpperCase();
+    const name = str(q.get('name')).toLowerCase();
+    const b = code && name && db.bookings.find((x) => x.code === code && x.lastName.toLowerCase() === name);
+    if (!b) throw new HttpError(404, 'Keine Buchung zu diesem Code und Nachnamen gefunden.');
+    return ok({ booking: withTableName(b) });
+  }
+
   if (method === 'POST' && p === '/api/bookings') {
     const booking = buildBooking(db, body, null, false);
     db.bookings.push(booking);
