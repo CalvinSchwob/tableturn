@@ -9,6 +9,8 @@ const $ = (s) => document.querySelector(s);
 const state = {
   config: null,
   tables: [],
+  floors: [],
+  floorId: null, // aktuell angezeigtes Stockwerk
   avail: {}, // tableId -> [{start,end}] für state.date
   date: dateStr(),
   time: '12:00',
@@ -60,16 +62,37 @@ async function refresh() {
   render();
 }
 
+const currentFloor = () => state.floors.find((f) => f.id === state.floorId) || state.floors[0];
+const floorName = (id) => state.floors.find((f) => f.id === id)?.name || '';
+
+function setData({ tables, floors }) {
+  state.tables = tables;
+  state.floors = floors;
+  if (!floors.some((f) => f.id === state.floorId)) state.floorId = floors[0]?.id;
+}
+
 function render() {
   const t = toMin(state.time || '00:00');
   const closed = t < openMin() || t >= closeMin();
-  let free = 0;
+  const isFree = (tb) => !isBusyAt(state.avail[tb.id] || [], t) && tb.seats >= state.guests;
+  const free = state.tables.filter(isFree).length;
+  const floor = currentFloor();
 
-  renderFloor($('#floor'), state.tables, {
+  // Stockwerk-Reiter (nur bei mehreren Stockwerken)
+  const tabs = $('#floor-tabs');
+  tabs.hidden = state.floors.length < 2;
+  tabs.innerHTML = state.floors
+    .map((f) => {
+      const n = state.tables.filter((tb) => tb.floorId === f.id && isFree(tb)).length;
+      return `<button type="button" role="tab" data-floor="${esc(f.id)}" aria-selected="${f.id === floor.id}" class="${f.id === floor.id ? 'active' : ''}">
+        ${esc(f.name)} <span class="badge-free ${n ? '' : 'none'}">${n} frei</span></button>`;
+    })
+    .join('');
+
+  renderFloor($('#floor'), floor, state.tables.filter((tb) => tb.floorId === floor.id), {
     getState: (tb) => {
       const busy = isBusyAt(state.avail[tb.id] || [], t);
       const dim = tb.seats < state.guests;
-      if (!busy && !dim) free++;
       return {
         status: busy ? 'busy' : 'free',
         dim,
@@ -107,7 +130,7 @@ async function openModal(table) {
   modal.preferredStart = state.time;
 
   $('#m-title').textContent = `Tisch ${table.name}`;
-  $('#m-sub').textContent = `${table.seats} Plätze · ${table.area || 'Gastraum'}`;
+  $('#m-sub').textContent = [`${table.seats} Plätze`, table.area, state.floors.length > 1 && floorName(table.floorId)].filter(Boolean).join(' · ');
 
   form.guests.innerHTML = Array.from({ length: table.seats }, (_, i) => `<option value="${i + 1}">${i + 1} ${i ? 'Personen' : 'Person'}</option>`).join('');
   form.guests.value = String(Math.min(state.guests, table.seats));
@@ -315,6 +338,12 @@ function bindEvents() {
     state.guests = Number(e.target.value);
     render();
   });
+  $('#floor-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-floor]');
+    if (!b) return;
+    state.floorId = b.dataset.floor;
+    render();
+  });
   $('#btn-now').addEventListener('click', () => {
     setLive(true);
     setLiveTime();
@@ -407,7 +436,7 @@ function bindEvents() {
 
 async function init() {
   state.config = await api('/api/config');
-  state.tables = (await api('/api/tables')).tables;
+  setData(await api('/api/tables'));
   $('#restaurant-name').textContent = state.config.restaurant;
 
   const maxSeats = Math.max(...state.tables.map((t) => t.seats), 1);
@@ -423,9 +452,15 @@ async function init() {
   await refresh();
 
   // Live-Aktualisierung alle 30 Sekunden
-  setInterval(() => {
+  // (inkl. Grundriss, falls ein Admin ihn inzwischen geändert hat)
+  setInterval(async () => {
     if (state.live) setLiveTime();
-    refresh().catch(() => {});
+    try {
+      if (!modal.table) setData(await api('/api/tables'));
+      await refresh();
+    } catch {
+      /* nächster Versuch in 30 s */
+    }
   }, 30_000);
 }
 

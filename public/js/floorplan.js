@@ -1,8 +1,22 @@
 // Zeichnet den Grundriss des Restaurants inkl. Tischen als SVG (Sitzplan im Airline-Stil).
+// Der Grundriss ist datengetrieben (layout.elements) und im Admin-Editor bearbeitbar.
+
+import { ELEMENT_TYPES } from './core.js';
 
 const NS = 'http://www.w3.org/2000/svg';
-export const VIEW_W = 1000;
-export const VIEW_H = 670;
+
+// Anzeigenamen und Standardwerte für neue Grundriss-Elemente
+export const ELEMENT_META = {
+  room: { name: 'Raum', w: 300, h: 240, label: 'Raum', min: 40, hasLabel: true },
+  terrace: { name: 'Außenbereich', w: 240, h: 300, label: 'Terrasse', min: 40, hasLabel: true },
+  service: { name: 'Küche / Service', w: 150, h: 110, label: 'Küche', min: 20, hasLabel: true },
+  stairs: { name: 'Treppe', w: 90, h: 80, label: 'Treppe', min: 20, hasLabel: true },
+  bar: { name: 'Theke', w: 140, h: 40, label: 'Bar', min: 10, hasLabel: true },
+  pillar: { name: 'Säule', w: 24, h: 24, label: '', min: 6, hasLabel: false },
+  window: { name: 'Fenster', w: 8, h: 70, label: '', min: 4, hasLabel: false },
+  door: { name: 'Tür / Durchgang', w: 80, h: 12, label: '', min: 4, hasLabel: true },
+  label: { name: 'Beschriftung', w: 140, h: 30, label: 'Text', min: 20, hasLabel: true },
+};
 
 export function svgEl(tag, attrs = {}, parent) {
   const e = document.createElementNS(NS, tag);
@@ -17,38 +31,85 @@ function text(parent, x, y, content, cls) {
   return t;
 }
 
-function drawDecor(svg) {
-  const g = svgEl('g', { class: 'decor', 'aria-hidden': 'true' }, svg);
-
-  // Terrasse
-  svgEl('rect', { x: 730, y: 10, width: 260, height: 620, rx: 16, class: 'terrace' }, g);
-  text(g, 860, 34, 'Terrasse', 'label');
-
-  // Gastraum (Außenwände)
-  svgEl('rect', { x: 10, y: 10, width: 700, height: 620, rx: 4, class: 'wall' }, g);
-  text(g, 315, 34, 'Gastraum', 'label');
-
-  // Fenster an der linken Wand
-  for (const y of [55, 175, 295, 415, 535]) svgEl('line', { x1: 10, y1: y, x2: 10, y2: y + 70, class: 'window' }, g);
-
-  // Küche, Bar, WC
-  svgEl('rect', { x: 540, y: 10, width: 170, height: 140, class: 'service hatched' }, g);
-  text(g, 625, 85, 'Küche', 'label');
-  svgEl('rect', { x: 560, y: 185, width: 130, height: 40, rx: 8, class: 'bar' }, g);
-  text(g, 625, 210, 'Bar', 'label light');
-  svgEl('rect', { x: 610, y: 560, width: 100, height: 70, class: 'service' }, g);
-  text(g, 660, 600, 'WC', 'label');
-
-  // Eingang (Lücke in der unteren Wand)
-  svgEl('line', { x1: 125, y1: 630, x2: 205, y2: 630, class: 'door' }, g);
-  text(g, 165, 655, '▲ Eingang', 'label');
-
-  // Durchgang zur Terrasse
-  svgEl('line', { x1: 710, y1: 285, x2: 710, y2: 355, class: 'door' }, g);
-  svgEl('rect', { x: 710, y: 290, width: 20, height: 60, class: 'passage' }, g);
+export function toSvgPoint(svg, ev) {
+  const p = svg.createSVGPoint();
+  p.x = ev.clientX;
+  p.y = ev.clientY;
+  return p.matrixTransform(svg.getScreenCTM().inverse());
 }
 
-function chairPositions(t) {
+// ---------------------------------------------------------------- Grundriss-Elemente
+
+export function drawElement(parent, e, { editing = false } = {}) {
+  const g = svgEl('g', { class: `el el-${e.type}`, 'data-el-id': e.id }, parent);
+  const rect = (cls, extra = {}) => svgEl('rect', { x: e.x, y: e.y, width: e.w, height: e.h, class: cls, ...extra }, g);
+  const cx = e.x + e.w / 2;
+  const cy = e.y + e.h / 2;
+
+  switch (e.type) {
+    case 'room':
+      rect('wall', { rx: 4 });
+      if (e.label) text(g, cx, e.y + 24, e.label, 'label');
+      break;
+    case 'terrace':
+      rect('terrace', { rx: 16 });
+      if (e.label) text(g, cx, e.y + 24, e.label, 'label');
+      break;
+    case 'service':
+      rect('service');
+      if (e.label) text(g, cx, cy + 5, e.label, 'label');
+      break;
+    case 'stairs': {
+      rect('stairs');
+      // Stufen quer zur längeren Seite
+      const steps = svgEl('g', { class: 'steps' }, g);
+      if (e.w >= e.h) for (let x = e.x + 10; x < e.x + e.w; x += 10) svgEl('line', { x1: x, y1: e.y, x2: x, y2: e.y + e.h }, steps);
+      else for (let y = e.y + 10; y < e.y + e.h; y += 10) svgEl('line', { x1: e.x, y1: y, x2: e.x + e.w, y2: y }, steps);
+      if (e.label) {
+        const lw = Math.min(e.w - 8, e.label.length * 8 + 12);
+        if (lw > 20) svgEl('rect', { x: cx - lw / 2, y: cy - 10, width: lw, height: 20, rx: 4, class: 'stairs-tag' }, g);
+        text(g, cx, cy + 4, e.label, 'label small');
+      }
+      break;
+    }
+    case 'bar':
+      rect('bar', { rx: Math.min(8, e.h / 2, e.w / 2) });
+      if (e.label) text(g, cx, cy + 5, e.label, 'label light');
+      break;
+    case 'pillar':
+      rect('pillar', { rx: 3 });
+      break;
+    case 'window':
+      rect('window', { rx: Math.min(3, e.w / 2, e.h / 2) });
+      break;
+    case 'door':
+      rect('door');
+      if (e.label) {
+        if (e.w >= e.h) text(g, cx, e.y + e.h + 17, e.label, 'label');
+        else text(g, e.x + e.w + 8, cy + 5, e.label, 'label start');
+      }
+      break;
+    case 'label':
+      if (editing) rect('label-box', { rx: 4 });
+      text(g, cx, cy + 6, e.label || 'Text', 'label big');
+      break;
+  }
+  return g;
+}
+
+export function drawLayout(parent, layout, opts = {}) {
+  const g = svgEl('g', { class: 'decor', 'aria-hidden': 'true' }, parent);
+  const sorted = layout.elements
+    .map((e, i) => [e, i])
+    .sort((a, b) => ELEMENT_TYPES.indexOf(a[0].type) - ELEMENT_TYPES.indexOf(b[0].type) || a[1] - b[1]);
+  for (const [e] of sorted) drawElement(g, e, opts);
+  return g;
+}
+
+// ---------------------------------------------------------------- Tische
+
+/** Stuhlpositionen relativ zur Tischmitte: [x, y, Drehung] */
+export function chairPositions(t) {
   const pos = [];
   const n = t.seats;
   if (t.shape === 'round') {
@@ -74,8 +135,8 @@ function chairPositions(t) {
   return pos;
 }
 
-function drawTable(parent, t, st) {
-  const cls = ['table', st.status, st.selected && 'selected', st.dim && 'dim'].filter(Boolean).join(' ');
+export function drawTable(parent, t, st = {}) {
+  const cls = ['table', st.status || 'free', st.selected && 'selected', st.dim && 'dim'].filter(Boolean).join(' ');
   const g = svgEl('g', { class: cls, transform: `translate(${t.x},${t.y})`, 'data-id': t.id, tabindex: 0, role: 'button' }, parent);
   if (st.title) svgEl('title', {}, g).textContent = st.title;
 
@@ -90,69 +151,27 @@ function drawTable(parent, t, st) {
   return g;
 }
 
-function toSvgPoint(svg, ev) {
-  const p = svg.createSVGPoint();
-  p.x = ev.clientX;
-  p.y = ev.clientY;
-  return p.matrixTransform(svg.getScreenCTM().inverse());
-}
-
 /**
+ * Statischer Sitzplan (Buchungsansicht).
  * @param {SVGSVGElement} svg
+ * @param {{width:number,height:number,elements:Array}} layout
  * @param {Array} tables
- * @param {{getState:(t)=>{status:string,selected?:boolean,dim?:boolean,title?:string},
- *          onSelect?:(t)=>void, draggable?:boolean, onMove?:(t,x,y)=>void}} opts
+ * @param {{getState:(t)=>{status:string,selected?:boolean,dim?:boolean,title?:string}, onSelect?:(t)=>void}} opts
  */
-export function renderFloor(svg, tables, opts) {
+export function renderFloor(svg, layout, tables, opts) {
   svg.innerHTML = '';
-  svg.setAttribute('viewBox', `0 0 ${VIEW_W} ${VIEW_H}`);
-  drawDecor(svg);
+  svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
+  drawLayout(svg, layout);
   const layer = svgEl('g', { class: 'tables' }, svg);
 
   for (const t of tables) {
     const g = drawTable(layer, t, opts.getState(t));
-
+    g.addEventListener('click', () => opts.onSelect?.(t));
     g.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         opts.onSelect?.(t);
       }
-    });
-
-    if (!opts.draggable) {
-      g.addEventListener('click', () => opts.onSelect?.(t));
-      continue;
-    }
-
-    g.addEventListener('pointerdown', (ev) => {
-      ev.preventDefault();
-      const origin = toSvgPoint(svg, ev);
-      let moved = false;
-      let nx = t.x;
-      let ny = t.y;
-      g.setPointerCapture(ev.pointerId);
-      g.classList.add('dragging');
-
-      const move = (e) => {
-        const p = toSvgPoint(svg, e);
-        const dx = p.x - origin.x;
-        const dy = p.y - origin.y;
-        if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
-        nx = Math.min(VIEW_W - 20, Math.max(20, Math.round((t.x + dx) / 5) * 5));
-        ny = Math.min(VIEW_H - 20, Math.max(20, Math.round((t.y + dy) / 5) * 5));
-        g.setAttribute('transform', `translate(${nx},${ny})`);
-      };
-      const up = () => {
-        g.removeEventListener('pointermove', move);
-        g.removeEventListener('pointerup', up);
-        g.removeEventListener('pointercancel', up);
-        g.classList.remove('dragging');
-        if (moved) opts.onMove?.(t, nx, ny);
-        else opts.onSelect?.(t);
-      };
-      g.addEventListener('pointermove', move);
-      g.addEventListener('pointerup', up);
-      g.addEventListener('pointercancel', up);
     });
   }
 }

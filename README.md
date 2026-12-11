@@ -112,8 +112,13 @@ npm start            # startet http://localhost:3000
 npm run reset        # Datenbank mit Demo-Daten neu erzeugen
 ```
 
-- **Buchungsansicht** `http://localhost:3000` – Grundriss mit freien (grün) und reservierten (rot) Tischen zur gewählten Zeit, Belegungskalender pro Tisch, Reservierung per Formular.
-- **Admin-Tool** `http://localhost:3000/admin` – Belegungsplan pro Tag, Buchungsliste mit Suche/CSV-Export, Buchungen bearbeiten/löschen, Tische im Grundriss verschieben und bearbeiten. Demo-Passwort `admin` (über `ADMIN_PASSWORD` änderbar, Port über `PORT`).
+- **Buchungsansicht** `http://localhost:3000` – Grundriss mit freien (grün) und reservierten (rot) Tischen zur gewählten Zeit, bei mehreren Stockwerken mit Reitern inkl. Anzahl freier Tische, Belegungskalender pro Tisch, Reservierung per Formular.
+- **Admin-Tool** `http://localhost:3000/admin` – Belegungsplan pro Tag (nach Stockwerken gruppiert), Buchungsliste mit Suche/CSV-Export, Buchungen bearbeiten/löschen.
+- **Grundriss-Editor** (im Admin-Tool) – für Umstellungen und bauliche Veränderungen:
+  - *Tische & Stühle*: Tische hinzufügen, verschieben, Größe/Form ändern, Stühle per +/− anpassen, duplizieren, löschen. Überschneidende Tische werden markiert.
+  - *Stockwerke*: beliebig viele Etagen anlegen, umbenennen, sortieren, löschen oder den Grundriss einer Etage kopieren; Tische lassen sich auf ein anderes Stockwerk umziehen.
+  - *Grundriss & Räume*: Räume, Außenbereiche, Küche/Service, Treppen, Theke, Fenster, Türen/Durchgänge, Säulen und Beschriftungen anlegen, verschieben und skalieren; Grundfläche je Stockwerk anpassen.
+  - Änderungen sind ein Entwurf mit Rückgängig/Wiederholen und werden erst mit „Speichern“ übernommen. Tische (und Stockwerke) mit kommenden Buchungen können nicht gelöscht werden; reicht die Platzzahl für bestehende Buchungen nicht mehr, gibt es eine Warnung. Demo-Passwort `admin` (über `ADMIN_PASSWORD` änderbar, Port über `PORT`).
 
 ## GitHub Pages (Demo-Modus)
 

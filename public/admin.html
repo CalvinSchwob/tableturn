@@ -31,7 +31,7 @@
       <nav class="tabs">
         <button type="button" class="tab active" data-tab="plan">Belegungsplan</button>
         <button type="button" class="tab" data-tab="list">Alle Buchungen</button>
-        <button type="button" class="tab" data-tab="tables">Tische &amp; Grundriss</button>
+        <button type="button" class="tab" data-tab="tables">Grundriss-Editor <i class="dirty-dot" id="tab-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
       </nav>
 
       <!-- Belegungsplan (Gantt) -->
@@ -71,22 +71,32 @@
         </div>
       </div>
 
-      <!-- Tische -->
+      <!-- Grundriss-Editor -->
       <div class="tab-panel" id="tab-tables" hidden>
         <div class="tables-layout">
           <div class="card plan">
-            <div class="plan-head">
-              <h2>Grundriss bearbeiten</h2>
-              <div class="legend">
-                <span><i class="sw free"></i>Jetzt frei</span>
-                <span><i class="sw busy"></i>Jetzt belegt</span>
-                <button type="button" class="btn primary small" id="add-table">+ Tisch</button>
+            <div class="ed-toolbar">
+              <div class="segmented" role="tablist" aria-label="Bearbeitungsmodus">
+                <button type="button" data-mode="tables" class="active">Tische &amp; Stühle</button>
+                <button type="button" data-mode="layout">Grundriss &amp; Räume</button>
               </div>
+              <div class="ed-history">
+                <button type="button" class="icon-btn" id="ed-undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button>
+                <button type="button" class="icon-btn" id="ed-redo" title="Wiederholen (Strg+Y)" aria-label="Wiederholen">↷</button>
+              </div>
+              <span class="ed-status" id="ed-status"></span>
+              <button type="button" class="btn ghost" id="ed-discard" disabled>Verwerfen</button>
+              <button type="button" class="btn primary" id="ed-save" disabled title="Strg+S">Speichern</button>
             </div>
-            <div class="floor-wrap"><svg id="admin-floor" class="floor editable"></svg></div>
-            <p class="muted small">Tische per Drag &amp; Drop verschieben, anklicken für Details.</p>
+            <div class="floor-tabs ed-floors" id="ed-floors" role="tablist" aria-label="Stockwerk"></div>
+            <div class="ed-palette" id="ed-palette"></div>
+            <div class="floor-wrap"><svg id="ed-floor" class="floor editor mode-tables"></svg></div>
+            <p class="muted small ed-help">
+              Ziehen = verschieben · Griffe = Größe ändern · Pfeiltasten = fein verschieben (Umschalt = 10er-Schritte) ·
+              Entf = löschen · Strg+D = duplizieren · Strg+Z / Strg+Y = rückgängig / wiederholen · Umschalt beim Ziehen = ohne Raster
+            </p>
           </div>
-          <aside class="card" id="table-panel"></aside>
+          <aside class="card ed-panel" id="ed-panel"></aside>
         </div>
       </div>
     </section>
