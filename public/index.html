@@ -11,7 +11,7 @@
   <header class="topbar">
     <a class="brand" href="./" id="brand"><span class="logo">◎</span><span id="brand-name">tableturn</span></a>
     <span class="restaurant" id="restaurant-name"></span>
-    <nav id="top-nav"><a href="admin.html">Admin</a></nav>
+    <nav id="top-nav"><button type="button" class="btn ghost small" id="account-btn">Anmelden</button><a href="admin.html">Admin</a></nav>
   </header>
 
   <main class="container">
@@ -72,6 +72,7 @@
 
           <form class="m-form" id="b-form" novalidate>
             <h3>Reservierung</h3>
+            <p class="acc-note small" id="b-account"></p>
             <div class="row2">
               <label>Vorname<input name="firstName" required maxlength="80" autocomplete="given-name"></label>
               <label>Nachname<input name="lastName" required maxlength="80" autocomplete="family-name"></label>
@@ -104,6 +105,17 @@
       </div>
 
       <div class="modal-body" id="m-confirm" hidden></div>
+    </div>
+  </div>
+
+  <!-- Gastkonto: Anmelden, Registrieren, Mein Konto -->
+  <div class="modal-backdrop" id="account-modal" hidden>
+    <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="a-title">
+      <header class="modal-head">
+        <h2 id="a-title">Anmelden</h2>
+        <button type="button" class="icon-btn" id="a-close" aria-label="Schließen">✕</button>
+      </header>
+      <div class="modal-body" id="a-body"></div>
     </div>
   </div>
 

@@ -105,12 +105,18 @@ Das Vorgehen wird über GitHub-Projects getrackt sowie hier einmal als Tabelle m
 # 
 # Demo-App (Prototyp Buchungs-Plugin)
 
-Testweise Web-App zur Tischreservierung im Stil einer Airline-Sitzplatzbuchung. Reines Node.js ohne externe Abhängigkeiten, Daten liegen in `data/db.json` (wird beim ersten Start mit Demo-Daten angelegt).
+Testweise Web-App zur Tischreservierung im Stil einer Airline-Sitzplatzbuchung. Node.js-Server mit einer MySQL-Datenbank für alle Firmen; die Webseiten lesen und schreiben nur über die API. Aufbau, Netzdiagramm, Datenmodell und Plugin-Schnittstellen: [docs/architektur.md](docs/architektur.md).
 
 ```bash
+npm install          # einmalig (MySQL-Treiber mysql2)
 npm start            # startet http://localhost:3000
 npm run reset        # Datenbank mit Demo-Daten neu erzeugen
+npm test             # Vertragstest der Speicher-Schicht (JSON und, falls MYSQL_URL gesetzt, MySQL)
 ```
+
+- **Datenbank**: `MYSQL_URL=mysql://user:passwort@host:3306/tableturn` in der Datei `.env` (wird nicht eingecheckt). Beim Start wird das Schema angelegt ([db/schema.sql](db/schema.sql)); ist die Datenbank leer, werden die Daten aus `data/db.json` übernommen oder Demo-Daten angelegt.
+- Schema-Änderungen kommen als Migration in `db/migrations/` und werden beim Start automatisch ausgeführt – vorhandene Daten bleiben erhalten. `npm run reset` dagegen löscht alle Daten.
+- Ohne `MYSQL_URL` speichert der Server wie bisher in `data/db.json` – praktisch zum schnellen Ausprobieren, aber nur für einen Server-Prozess.
 
 - **Buchungsansicht** `http://localhost:3000` – Grundriss mit freien und reservierten Tischen zur gewählten Zeit (Standard grün/rot, im Design-Editor anpassbar), bei mehreren Stockwerken mit Reitern inkl. Anzahl freier Tische, Belegungskalender pro Tisch, Reservierung per Formular.
 - **Admin-Tool** `http://localhost:3000/admin` – Belegungsplan pro Tag (nach Stockwerken gruppiert), Buchungsliste mit Suche/CSV-Export, Buchungen bearbeiten/löschen.
@@ -145,20 +151,26 @@ npm run reset        # Datenbank mit Demo-Daten neu erzeugen
   - *Apple Wallet / Google Wallet*: Pass mit QR-Code (Buchungscode), Termin, Tisch und Vorbestellung; Apple zeigt ihn zur Reservierungszeit auf dem Sperrbildschirm an. Die Buttons erscheinen nur, wenn der Server dafür eingerichtet ist (nicht im Demo-Modus). Der Server gibt einen Pass nur bei passendem Buchungscode **und** Nachnamen heraus (`GET /api/wallet/apple|google?r=<kürzel>&code=…&name=…`).
   - Einrichtung Apple (Apple-Developer-Konto nötig): Pass Type ID anlegen, Zertifikat + Schlüssel als PEM exportieren, Apple-WWDR-Zwischenzertifikat laden; dann `APPLE_PASS_TYPE_ID`, `APPLE_TEAM_ID`, `APPLE_PASS_CERT`, `APPLE_PASS_KEY`, optional `APPLE_PASS_KEY_PASSWORD`, `APPLE_WWDR_CERT` setzen. Signiert wird mit dem Programm `openssl` (muss auf dem Server installiert sein).
   - Einrichtung Google: in der Google Pay & Wallet Console Aussteller-ID holen, in Google Cloud ein Dienstkonto mit Zugriff auf die Wallet API anlegen und dessen JSON-Schlüssel speichern; dann `GOOGLE_WALLET_ISSUER_ID` und `GOOGLE_WALLET_KEY_FILE` setzen. Bis Google das Konto freigibt, sehen nur eingetragene Testkonten die Pässe.
+- **Eigener Datenbank-Server** (Admin-Tool, Reiter „Einstellungen“ → „Datenbank-Server“; Plattform → Firma „Verwalten“) – ein Restaurant kann seine Daten auf einem eigenen MySQL-Server ablegen. Beim Umstellen werden alle Daten kopiert und geprüft, erst dann wird umgeschaltet; der alte Server behält eine Sicherung. Zurück auf den Standard-Server geht genauso. In der Plattform lässt sich außerdem der Standard-Server wechseln (danach melden sich alle neu an). Zugangsdaten werden verschlüsselt gespeichert (`DB_SECRET_KEY` in `.env` nötig), interne Adressen sind gesperrt (für lokale Tests `ALLOW_PRIVATE_DB_HOSTS=1`). Details: [docs/architektur.md](docs/architektur.md#eigener-datenbank-server-je-restaurant).
+- **Gastkonto** (Buchungsseite, oben rechts „Anmelden“) – je Restaurant ein eigenes Konto:
+  - *Registrieren* mit Vorname, Nachname, E-Mail und Passwort (mind. 8 Zeichen); *Anmelden* auch direkt aus dem Buchungsdialog.
+  - Angemeldet werden Name und E-Mail im Buchungsdialog automatisch eingetragen (nicht änderbar), die Reservierung erscheint unter „Mein Konto“.
+  - *Mein Konto*: kommende und vergangene Buchungen (Datum, Uhrzeit, Tisch, Personen, Vorbestellung, Buchungscode), Vor-/Nachname ändern, Passwort ändern (meldet andere Geräte ab), Abmelden. Die Anmeldung bleibt nach dem Neuladen erhalten (12 Stunden).
+  - Buchungen ohne Anmeldung werden nicht nachträglich dem Konto zugeordnet, weil die E-Mail nicht bestätigt wird. Details und Tabellen: [docs/architektur.md](docs/architektur.md#gastkonten).
 - **Auswertung** (im Admin-Tool, Reiter „Auswertung“) – BI-Dashboard für das Restaurant:
   - *Filter*: Zeitraum (letzte 7/30/90 Tage, dieser/letzter Monat, nächste 14 Tage = bereits gebucht, frei wählbar) und Stockwerk.
   - *Kennzahlen* mit Vergleich zur Vorperiode gleicher Länge (▲▼, bei Quoten in Prozentpunkten): Umsatz, Buchungen, Gäste, Tischauslastung, Sitzplatzauslastung, Umsatz je verfügbarer Platzstunde (RevPASH), Ø Bon je Vorbestellung, Ø Umsatz je Gast, Vorbestellquote, Ø Personen je Buchung, Ø Aufenthalt, Online-Anteil.
   - *Diagramme*: Verlauf je Tag (ab 63 Tagen je Kalenderwoche) für Umsatz, Buchungen, Gäste, Auslastung oder Ø Bon; Heatmap Tischauslastung nach Wochentag × Uhrzeit; Top 10 Gerichte; Kennzahlen je Tisch (sortierbar); Verteilung nach Gruppengröße und Buchungsvorlauf. Werte stehen als Tooltip an jedem Balken bzw. jeder Zelle.
   - *Eigene Auswertung (Pivot)*: eine Kennzahl nach bis zu zwei Merkmalen aufteilen – Tag, Kalenderwoche, Monat, Wochentag, Uhrzeit, Tisch, Stockwerk, Bereich, Gruppengröße, Herkunft (online/Personal), mit/ohne Vorbestellung, Buchungsvorlauf, Speisen/Getränke, Kategorie, Gericht. Als Tabelle mit Summen und Farbschattierung oder als Balken, CSV-Export (Excel-tauglich), sechs Vorlagen, eigene Berichte speichern.
   - Definitionen: *Umsatz* = vorbestellte Speisen & Getränke zum Preis bei Bestellung (Verzehr vor Ort ohne Kassenanbindung fehlt). *Tischauslastung* = belegte Tischminuten ÷ Öffnungsminuten aller Tische (nach den aktuellen Öffnungszeiten, Ruhetage zählen nicht). *Sitzplatzauslastung* = Gäste × Minuten ÷ Plätze × Öffnungsminuten. *RevPASH* = Umsatz ÷ verfügbare Platzstunden. *Herkunft* wird seit dieser Version je Buchung gespeichert (ältere Buchungen zählen als online).
-  - Berechnet wird im Browser (`public/js/metrics.js`), eigene Berichte liegen im `localStorage` des Browsers. Das Demo-Restaurant enthält dafür Beispielbuchungen der letzten 10 Wochen.
+  - Berechnet wird im Browser (`public/js/metrics.js`), eigene Berichte werden je Firma in der Datenbank gespeichert (`/api/admin/reports`). Das Demo-Restaurant enthält dafür Beispielbuchungen der letzten 10 Wochen.
 - **Plattform-Verwaltung** `http://localhost:3000/platform` – für tableturn als Anbieter (mehrere Restaurants = Firmen auf einer Installation):
   - *Firmenliste* mit Status, Kontakt, Tischen/Plätzen, kommenden/allen Buchungen, letzter Buchung; Suche.
   - *Firma anlegen*: Name, optional Kürzel (sonst aus dem Namen), E-Mail, Telefon. Das Restaurant startet mit Beispiel-Grundriss, leerer Speisekarte und einem zufälligen Startpasswort, das nur einmal angezeigt wird (gespeichert wird nur der Hash) – zusammen mit den Links. Bei der ersten Anmeldung muss das Restaurant ein eigenes Passwort festlegen.
   - *Verwalten*: Name und Kontakt ändern, Passwort zurücksetzen (meldet alle Geräte ab), sperren/freischalten (Buchungsseite und Admin-Panel sind dann gesperrt), löschen (Bestätigung durch Eingabe des Kürzels).
   - *Support-Zugriff*: öffnet das Admin-Panel der Firma in einem neuen Tab – Buchungen anlegen/ändern, Speisekarte, Grundriss, Design und Einstellungen wie das Restaurant selbst, auch bei gesperrten Firmen. Ein Banner kennzeichnet den Zugriff; das Restaurant-Passwort lässt sich darüber nicht ändern.
   - Jede Firma hat ein eigenes Kürzel in der URL: Buchungsseite `/?r=kuerzel`, Admin-Panel `/admin?r=kuerzel`. Ohne `?r=` wird die erste Firma (Demo-Restaurant `zur-demo`) verwendet, bestehende Links funktionieren also weiter. Ein alter Datenbestand (`data/db.json` ohne Firmen) wird beim Start automatisch zur Firma `zur-demo` mit dem bisherigen Admin-Passwort.
-  - Passwörter: Plattform `platform` (über `PLATFORM_PASSWORD` setzen), Demo-Restaurant `admin` (über `ADMIN_PASSWORD`, gilt nur beim Anlegen der Datenbank). Passwörter werden mit scrypt gehasht; nach 10 Fehlversuchen pro IP sind Anmeldungen 15 Minuten gesperrt. Im Demo-Modus (GitHub Pages) gibt es keinen echten Passwortschutz – alle Daten liegen im Browser.
+  - Passwörter: Plattform `platform` (über `PLATFORM_PASSWORD` setzen), Demo-Restaurant `admin` (über `ADMIN_PASSWORD`, gilt nur beim Anlegen der Datenbank). Passwörter werden mit scrypt gehasht, Sitzungen liegen (als Hash) in der Datenbank; nach 10 Fehlversuchen pro IP sind Anmeldungen 15 Minuten gesperrt. Im Demo-Modus (GitHub Pages) gibt es keinen echten Passwortschutz – alle Daten liegen im Browser.
 
 ## GitHub Pages (Demo-Modus)
 

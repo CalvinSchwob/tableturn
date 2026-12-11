@@ -1,6 +1,7 @@
-// Gemeinsame Geschäftslogik für tableturn.
+// Gemeinsame Geschäftslogik für tableturn (API-Routen, Prüfregeln, Demo-Daten).
 // Wird vom Node-Server (server.js) UND vom Demo-Modus im Browser (mock.js) verwendet,
-// damit beide sich exakt gleich verhalten.
+// damit beide sich exakt gleich verhalten. Daten liest/schreibt sie nur über einen „store“
+// (MySQL: store-mysql.js, JSON-Datei/Browser: store-memory.js) – siehe docs/architektur.md.
 
 // Öffnungszeiten, Reservierungsregeln usw. sind pflegbar (db.settings, Reiter „Einstellungen“)
 export const CONFIG = {
@@ -38,7 +39,7 @@ const dateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getD
 const addDays = (d, n) => {
   const x = new Date(d);
   x.setDate(x.getDate() + n);
-  return x;6
+  return x;
 };
 const isDate = (s) =>
   typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && dateStr(new Date(`${s}T00:00:00`)) === s;
@@ -308,8 +309,15 @@ export function seedDb(passwordHash) {
   };
 }
 
-/** Ältere Datenbestände (ein Restaurant ohne Mandanten) werden zur ersten Firma „zur-demo“. */
-function migrateRoot(root, auth) {
+/** Neue Firma (Plattform „Firma anlegen“): Demo-Grundriss, leere Karte, Startpasswort-Pflicht. */
+export { seedTenantData };
+
+/**
+ * Ältere JSON-Datenbestände (ein Restaurant ohne Mandanten, ohne Stockwerke …) auf das aktuelle Format bringen.
+ * Wird vom JSON-/Demo-Speicher beim Laden und vom Import nach MySQL verwendet.
+ * @returns {boolean} geändert
+ */
+export function migrateRoot(root, hashPassword, defaultPassword) {
   let changed = false;
   if (!Array.isArray(root.tenants)) {
     const data = {};
@@ -318,7 +326,7 @@ function migrateRoot(root, auth) {
       delete root[k];
     }
     root.tenants = [
-      { id: newId(), slug: DEMO_SLUG, status: 'active', createdAt: new Date().toISOString(), passwordHash: auth.hashPassword(auth.defaultAdminPassword), mustChangePassword: false, data },
+      { id: newId(), slug: DEMO_SLUG, status: 'active', createdAt: new Date().toISOString(), passwordHash: hashPassword(defaultPassword), mustChangePassword: false, data },
     ];
     changed = true;
   }
@@ -326,44 +334,15 @@ function migrateRoot(root, auth) {
   return changed;
 }
 
-/** Kennzahlen einer Firma für die Plattform-Übersicht (keine personenbezogenen Buchungsdaten). */
-function tenantSummary(t) {
-  const today = dateStr(new Date());
-  const d = t.data;
-  const upcoming = d.bookings.filter((b) => b.date >= today);
-  return {
-    id: t.id,
-    slug: t.slug,
-    status: t.status,
-    createdAt: t.createdAt,
-    mustChangePassword: !!t.mustChangePassword,
-    name: currentTheme(d).brand.name,
-    contact: safeSettings(d.settings).contact,
-    floors: d.floors.length,
-    tables: d.tables.length,
-    seats: d.tables.reduce((sum, x) => sum + x.seats, 0),
-    bookings: d.bookings.length,
-    upcoming: upcoming.length,
-    upcomingOrders: upcoming.filter((b) => b.order).length,
-    lastBookingAt: d.bookings.reduce((max, b) => (b.createdAt > max ? b.createdAt : max), ''),
-    menuItems: d.menu.items.length,
-  };
-}
-
-/** Prüft ein neues Passwort (Mindestlänge, nicht gleich dem bisherigen). */
-function validNewPassword(next, current) {
-  const pw = String(next ?? '');
-  if (pw.length < PASSWORD_MIN) throw new HttpError(400, `Das neue Passwort muss mindestens ${PASSWORD_MIN} Zeichen lang sein.`);
-  if (pw.length > 200) throw new HttpError(400, 'Das neue Passwort ist zu lang.');
-  if (current !== undefined && pw === current) throw new HttpError(400, 'Das neue Passwort muss sich vom bisherigen unterscheiden.');
-  return pw;
-}
-
 /** Wandelt ältere Datenbestände (ein einzelner Grundriss) in Stockwerke um. */
 function migrate(db) {
   let changed = false;
   if (!Array.isArray(db.floors) || !db.floors.length) {
     db.floors = [{ id: 'f1', name: 'Erdgeschoss', ...(db.layout || seedLayout()) }];
+    changed = true;
+  }
+  if (!db.theme) {
+    db.theme = normalizeTheme({}); // Name der Firma steht im Design (brand.name)
     changed = true;
   }
   if (!db.settings) {
@@ -388,36 +367,49 @@ function migrate(db) {
   return changed;
 }
 
-// ---------------------------------------------------------------- Validierung
-
-function hasConflict(db, b, excludeId) {
-  const s = toMin(b.start);
-  const e = toMin(b.end);
-  return db.bookings.some(
-    (x) => x.id !== excludeId && x.tableId === b.tableId && x.date === b.date && toMin(x.start) < e && s < toMin(x.end)
-  );
+/** Prüft ein neues Passwort (Mindestlänge, nicht gleich dem bisherigen). */
+function validNewPassword(next, current) {
+  const pw = String(next ?? '');
+  if (pw.length < PASSWORD_MIN) throw new HttpError(400, `Das neue Passwort muss mindestens ${PASSWORD_MIN} Zeichen lang sein.`);
+  if (pw.length > 200) throw new HttpError(400, 'Das neue Passwort ist zu lang.');
+  if (current !== undefined && pw === current) throw new HttpError(400, 'Das neue Passwort muss sich vom bisherigen unterscheiden.');
+  return pw;
 }
 
-function buildBooking(db, input, existing, isAdmin) {
-  const src = { ...(existing || {}) };
-  for (const k of ['tableId', 'firstName', 'lastName', 'email', 'date', 'start', 'end', 'guests']) {
-    if (input[k] !== undefined) src[k] = input[k];
-  }
+// ---------------------------------------------------------------- Validierung
 
+/** Vorname, Nachname, E-Mail prüfen (Buchung und Gastkonto). */
+function personFields(src) {
   const firstName = str(src.firstName);
   const lastName = str(src.lastName);
   const email = str(src.email).toLowerCase();
   if (!firstName || !lastName) throw new HttpError(400, 'Bitte Vor- und Nachnamen angeben.');
   if (firstName.length > 80 || lastName.length > 80) throw new HttpError(400, 'Name ist zu lang.');
   if (!EMAIL_RE.test(email) || email.length > 200) throw new HttpError(400, 'Bitte eine gültige E-Mail-Adresse angeben.');
+  return { firstName, lastName, email };
+}
 
-  const table = db.tables.find((t) => t.id === src.tableId);
+/**
+ * Prüft eine Buchung gegen Tische, Öffnungszeiten und Regeln und baut den Datensatz.
+ * Die Prüfung auf Überschneidung mit anderen Buchungen macht der Speicher beim Schreiben
+ * (atomar, damit zwei gleichzeitige Buchungen nicht denselben Tisch bekommen).
+ * @param {{tables:object[], settings:object, menu:()=>Promise<object>}} ctx
+ */
+async function buildBooking(ctx, input, existing, isAdmin) {
+  const src = { ...(existing || {}) };
+  for (const k of ['tableId', 'firstName', 'lastName', 'email', 'date', 'start', 'end', 'guests']) {
+    if (input[k] !== undefined) src[k] = input[k];
+  }
+
+  const { firstName, lastName, email } = personFields(src);
+
+  const table = ctx.tables.find((t) => t.id === src.tableId);
   if (!table) throw new HttpError(400, 'Tisch nicht gefunden.');
   if (!isDate(src.date)) throw new HttpError(400, 'Bitte ein gültiges Datum wählen.');
   if (!isTime(src.start)) throw new HttpError(400, 'Bitte eine gültige Uhrzeit wählen.');
 
   let end;
-  const settings = safeSettings(db.settings);
+  const settings = ctx.settings;
   const rules = settings.booking;
   if (!isAdmin && !rules.online) {
     throw new HttpError(403, `Online-Reservierungen sind derzeit nicht möglich.${settings.contact.phone ? ` Bitte rufen Sie uns an: ${settings.contact.phone}` : ''}`);
@@ -482,20 +474,17 @@ function buildBooking(db, input, existing, isAdmin) {
     source: existing?.source || (isAdmin ? 'admin' : 'online'),
   };
   if (existing) booking.updatedAt = new Date().toISOString();
+  if (existing?.accountId) booking.accountId = existing.accountId; // bleibt im Gastkonto, auch wenn das Personal ändert
 
   // Vorbestellung von Speisen & Getränken (Gäste nur innerhalb der Angebotszeiten)
   if (input.order !== undefined) {
     try {
-      const order = buildOrder(db.menu, input.order, booking.date, booking.start, { checkOffer: !isAdmin });
+      const order = buildOrder(await ctx.menu(), input.order, booking.date, booking.start, { checkOffer: !isAdmin });
       if (order) booking.order = order;
     } catch (err) {
       throw new HttpError(400, err.message);
     }
   } else if (existing?.order) booking.order = existing.order;
-
-  if (hasConflict(db, booking, existing && existing.id)) {
-    throw new HttpError(409, `Tisch ${table.name} ist in diesem Zeitraum bereits reserviert.`);
-  }
   return booking;
 }
 
@@ -551,11 +540,12 @@ function validateTable(input, existing, layout) {
   return t;
 }
 
-function buildTable(db, input, existing) {
-  const floor = db.floors.find((f) => f.id === (input.floorId ?? existing?.floorId)) || db.floors[0];
+/** Einzelnen Tisch prüfen (Stockwerk vorhanden, Name eindeutig). plan = { floors, tables } */
+function buildTable(plan, input, existing) {
+  const floor = plan.floors.find((f) => f.id === (input.floorId ?? existing?.floorId)) || plan.floors[0];
   const t = validateTable(input, existing, floor);
   t.floorId = floor.id;
-  if (db.tables.some((x) => x.id !== t.id && x.name.toLowerCase() === t.name.toLowerCase())) {
+  if (plan.tables.some((x) => x.id !== t.id && x.name.toLowerCase() === t.name.toLowerCase())) {
     throw new HttpError(409, `Es gibt bereits einen Tisch mit dem Namen ${t.name}.`);
   }
   return t;
@@ -603,9 +593,9 @@ function validateFloor(input, ids) {
 }
 
 /** Gespeichertes Design (fehlende Werte mit Standard ergänzt; ungültige Altdaten -> Standard). */
-function currentTheme(db) {
+function currentTheme(raw) {
   try {
-    return normalizeTheme(db.theme || {});
+    return normalizeTheme(raw || {});
   } catch {
     return normalizeTheme({});
   }
@@ -614,40 +604,89 @@ function currentTheme(db) {
 // Öffentliche Sicht auf eine Buchung: nur Zeiten, keine personenbezogenen Daten
 const publicSlot = (b) => ({ start: b.start, end: b.end });
 
+// Plugin-Schnittstelle: Zusatzfelder (Metafields) an diesen Objekten
+const METAFIELD_OWNERS = ['tenant', 'booking', 'customer', 'table', 'menu_item'];
+const METAFIELD_TYPES = ['string', 'integer', 'number', 'boolean', 'json', 'date'];
+const KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
+
+/** Prüft ein Metafield; value wird als Text gespeichert und muss zum Typ passen. */
+function validateMetafield(b) {
+  if (!METAFIELD_OWNERS.includes(b.ownerType)) throw new HttpError(400, `ownerType: ${METAFIELD_OWNERS.join(', ')}`);
+  if (!KEY_RE.test(str(b.namespace)) || !KEY_RE.test(str(b.key))) throw new HttpError(400, 'namespace/key: Kleinbuchstaben, Ziffern, _ (max. 40 Zeichen, Buchstabe zuerst).');
+  const type = b.type || 'string';
+  if (!METAFIELD_TYPES.includes(type)) throw new HttpError(400, `type: ${METAFIELD_TYPES.join(', ')}`);
+  const value = typeof b.value === 'string' ? b.value : JSON.stringify(b.value ?? '');
+  if (value.length > 65_000) throw new HttpError(400, 'value ist zu groß (max. 65 000 Zeichen).');
+  const bad = {
+    integer: () => !/^-?\d{1,18}$/.test(value),
+    number: () => !Number.isFinite(Number(value)) || value.trim() === '',
+    boolean: () => !['true', 'false'].includes(value),
+    date: () => !isDate(value),
+    json: () => {
+      try {
+        JSON.parse(value);
+        return false;
+      } catch {
+        return true;
+      }
+    },
+  }[type];
+  if (bad?.()) throw new HttpError(400, `value passt nicht zum Typ ${type}.`);
+  return { ownerType: b.ownerType, ownerId: str(b.ownerId), namespace: b.namespace, key: b.key, type, value };
+}
+
 // ---------------------------------------------------------------- API-Routen
 
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
 /**
- * Zentrale API – vom Node-Server und vom Demo-Modus im Browser gleichermaßen genutzt.
- * @param {{tenants:Array}} root   Gesamtdatenbestand (wird bei Änderungen direkt verändert)
+ * Zentrale API – vom Node-Server (MySQL- oder JSON-Speicher) und vom Demo-Modus im Browser genutzt.
+ * @param {object} store  Datenzugriff (store-mysql.js oder store-memory.js) – siehe docs/architektur.md
  * @param {{method:string, path:string, query:URLSearchParams, body:object, token:string|null, tenant:string|null}} req
  *        tenant = Kürzel der Firma (aus ?r=…), leer = erste Firma
- * @param {object} auth  Passwort-Hashing und Sitzungen (Server: scrypt + Speicher, Demo: localStorage):
- *        hashPassword(pw), verifyPassword(pw, hash), platformLogin(pw), createSession(info), session(token),
- *        logout(token), revokeTenant(tenantId, { includeSupport }), defaultAdminPassword
- * @returns {{status:number, data:object, changed:boolean}}
+ * @param {object} auth  Passwörter: hashPassword(pw), verifyPassword(pw, hash), platformLogin(pw)
+ * @returns {Promise<{status:number, data:object}>}
  */
-export function handleApi(root, req, auth) {
-  // Ältere Datenbestände (ein Restaurant, ohne Stockwerke …) automatisch umstellen
-  const migrated = migrateRoot(root, auth);
+export async function handleApi(store, req, auth) {
   try {
-    const result = req.path.startsWith('/api/platform/') ? platformRoute(root, req, auth) : tenantRoute(root, req, auth);
-    return { ...result, changed: result.changed || migrated };
+    return await (req.path.startsWith('/api/platform/') ? platformRoute(store, req, auth) : tenantRoute(store, req, auth));
   } catch (err) {
-    if (err instanceof HttpError) return { status: err.status, data: { error: err.message }, changed: migrated };
+    if (err instanceof HttpError) return { status: err.status, data: { error: err.message } };
     throw err;
   }
 }
 
+const ok = (data, status = 200) => ({ status, data });
+
+// Datenbank-Server ändern geht nur mit dem MySQL-Speicher des Servers (db/tenant-db.js), nicht im Demo-Modus/mit JSON-Datei
+const NO_DB_SERVER = 'Datenbank-Server lassen sich nur im Server-Betrieb mit MySQL ändern (nicht im Demo-Modus oder mit JSON-Datei).';
+
+/** GET/PUT/DELETE auf die Datenbank einer Firma (Restaurant-Admin und Plattform). body = { host, port, user, password, database } */
+async function tenantDatabaseRoute(store, tid, method, body, actor) {
+  if (method === 'GET') return ok({ database: store.databaseInfo ? await store.databaseInfo(tid) : null });
+  if (!store.moveTenant) throw new HttpError(400, NO_DB_SERVER);
+  if (method !== 'PUT' && method !== 'DELETE') throw new HttpError(405, 'Methode nicht erlaubt.');
+  const database = await store.moveTenant(tid, method === 'PUT' ? body : null);
+  await store.addEvent(tid, { topic: 'tenant/database_update', subjectType: 'tenant', subjectId: tid, actor, payload: { own: database.own, host: database.server?.host || null } });
+  return ok({ database });
+}
+
+async function newSession(store, info) {
+  const token = newToken();
+  await store.createSession(token, info, new Date(Date.now() + SESSION_TTL_MS));
+  return token;
+}
+
 /** Anfragen an ein Restaurant: Firma bestimmen, Zugang prüfen, dann die Restaurant-Routen. */
-function tenantRoute(root, req, auth) {
+async function tenantRoute(store, req, auth) {
   const { method, path: p, body = {}, token } = req;
-  const ok = (data, status = 200, changed = false) => ({ status, data, changed });
-  const tenant = req.tenant ? root.tenants.find((t) => t.slug === req.tenant) : root.tenants[0];
+  const tenant = await store.getTenant(req.tenant ? { slug: req.tenant } : {});
   if (!tenant) throw new HttpError(404, 'Restaurant nicht gefunden.');
 
   // Eine Sitzung gilt nur für genau diese Firma; via = 'platform' kennzeichnet den Support-Zugriff durch tableturn
-  const s = token ? auth.session(token) : null;
+  const s = token ? await store.getSession(token) : null;
   const admin = s?.role === 'tenant' && s.tenantId === tenant.id ? s : null;
+  const customerId = s?.role === 'customer' && s.tenantId === tenant.id ? s.customerId : null; // Gastkonto dieser Firma
   const support = admin?.via === 'platform';
 
   if (tenant.status === 'suspended' && !support) {
@@ -661,25 +700,25 @@ function tenantRoute(root, req, auth) {
 
   if (method === 'POST' && p === '/api/admin/login') {
     if (!auth.verifyPassword(String(body.password || ''), tenant.passwordHash)) throw new HttpError(401, 'Falsches Passwort.');
-    return ok({ token: auth.createSession({ role: 'tenant', tenantId: tenant.id }), mustChangePassword: !!tenant.mustChangePassword });
+    return ok({ token: await newSession(store, { role: 'tenant', tenantId: tenant.id }), mustChangePassword: !!tenant.mustChangePassword });
   }
 
   if (p.startsWith('/api/admin/')) {
     if (!admin) throw new HttpError(401, 'Nicht angemeldet.');
 
     if (method === 'GET' && p === '/api/admin/me') {
-      return ok({ slug: tenant.slug, name: currentTheme(tenant.data).brand.name, support, mustChangePassword: !!tenant.mustChangePassword && !support });
+      return ok({ slug: tenant.slug, name: tenant.name, support, mustChangePassword: !!tenant.mustChangePassword && !support });
     }
 
     if (method === 'PUT' && p === '/api/admin/password') {
       if (support) throw new HttpError(403, 'Im Support-Zugriff bitte „Passwort zurücksetzen“ in der Plattform verwenden.');
       const current = String(body.current ?? '');
       if (!auth.verifyPassword(current, tenant.passwordHash)) throw new HttpError(400, 'Das aktuelle Passwort ist falsch.');
-      tenant.passwordHash = auth.hashPassword(validNewPassword(body.next, current));
-      tenant.mustChangePassword = false;
+      await store.updateTenant(tenant.id, { passwordHash: auth.hashPassword(validNewPassword(body.next, current)), mustChangePassword: false });
       // alle anderen Sitzungen der Firma beenden (z. B. falls das alte Passwort weitergegeben wurde)
-      auth.revokeTenant(tenant.id);
-      return ok({ token: auth.createSession({ role: 'tenant', tenantId: tenant.id }) }, 200, true);
+      await store.revokeSessions(tenant.id, { includeSupport: false });
+      await store.addEvent(tenant.id, { topic: 'tenant/password_changed', subjectType: 'tenant', subjectId: tenant.id, actor: 'admin' });
+      return ok({ token: await newSession(store, { role: 'tenant', tenantId: tenant.id }) });
     }
 
     // Nach Anlage oder Passwort-Reset wird erst gearbeitet, wenn ein eigenes Passwort gesetzt ist
@@ -688,27 +727,28 @@ function tenantRoute(root, req, auth) {
     }
   }
 
-  return route(tenant.data, { ...req, isAdmin: !!admin }, auth);
+  return route(store, tenant, { ...req, isAdmin: !!admin, customerId, actor: support ? 'support' : admin ? 'admin' : 'guest' }, auth);
 }
 
 /** Plattform-Verwaltung (tableturn als Anbieter): Firmen anlegen, sperren, Passwort zurücksetzen, Support-Zugriff. */
-function platformRoute(root, req, auth) {
+async function platformRoute(store, req, auth) {
   const { method, path: p, body = {}, token } = req;
-  const ok = (data, status = 200, changed = false) => ({ status, data, changed });
 
   if (method === 'POST' && p === '/api/platform/login') {
     if (!auth.platformLogin(String(body.password || ''))) throw new HttpError(401, 'Falsches Passwort.');
-    return ok({ token: auth.createSession({ role: 'platform' }) });
+    return ok({ token: await newSession(store, { role: 'platform' }) });
   }
-  if (!token || auth.session(token)?.role !== 'platform') throw new HttpError(401, 'Nicht angemeldet.');
+  if (!token || (await store.getSession(token))?.role !== 'platform') throw new HttpError(401, 'Nicht angemeldet.');
 
   if (method === 'POST' && p === '/api/platform/logout') {
-    auth.logout(token);
+    await store.deleteSession(token);
     return ok({ ok: true });
   }
 
+  const summary = async (id) => (await store.tenantSummaries([id]))[0];
+
   if (method === 'GET' && p === '/api/platform/tenants') {
-    return ok({ tenants: root.tenants.map(tenantSummary) });
+    return ok({ tenants: await store.tenantSummaries() });
   }
 
   if (method === 'POST' && p === '/api/platform/tenants') {
@@ -717,11 +757,11 @@ function platformRoute(root, req, auth) {
     let slug = str(body.slug).toLowerCase();
     if (slug) {
       if (!SLUG_RE.test(slug)) throw new HttpError(400, 'Kürzel: nur Kleinbuchstaben, Ziffern und Bindestriche (2–40 Zeichen).');
-      if (root.tenants.some((t) => t.slug === slug)) throw new HttpError(409, `Das Kürzel „${slug}“ ist bereits vergeben.`);
+      if (await store.getTenant({ slug })) throw new HttpError(409, `Das Kürzel „${slug}“ ist bereits vergeben.`);
     } else {
       const base = slugify(name) || 'restaurant';
       slug = base;
-      for (let i = 2; root.tenants.some((t) => t.slug === slug); i++) slug = `${base}-${i}`;
+      for (let i = 2; await store.getTenant({ slug }); i++) slug = `${base}-${i}`;
     }
     let data;
     try {
@@ -730,106 +770,140 @@ function platformRoute(root, req, auth) {
       throw new HttpError(400, err.message);
     }
     const password = newPassword();
-    const tenant = { id: newId(), slug, status: 'active', createdAt: new Date().toISOString(), passwordHash: auth.hashPassword(password), mustChangePassword: true, data };
-    root.tenants.push(tenant);
+    const tenant = { id: newId(), slug, name, status: 'active', createdAt: new Date().toISOString(), passwordHash: auth.hashPassword(password), mustChangePassword: true };
+    await store.createTenant(tenant, data);
+    await store.addEvent(tenant.id, { topic: 'tenant/create', subjectType: 'tenant', subjectId: tenant.id, actor: 'platform' });
     // Das Startpasswort wird nur in dieser Antwort gezeigt – gespeichert ist nur der Hash
-    return ok({ tenant: tenantSummary(tenant), password }, 201, true);
+    return ok({ tenant: await summary(tenant.id), password }, 201);
+  }
+
+  // ---- Standard-Datenbank-Server (Firmenliste, Anmeldungen und Firmen ohne eigenen Server)
+  if (p === '/api/platform/database') {
+    if (method === 'GET') return ok({ database: store.mainDatabaseInfo ? await store.mainDatabaseInfo() : null });
+    if (method === 'PUT') {
+      if (!store.moveMain) throw new HttpError(400, NO_DB_SERVER);
+      // Anmeldungen werden nicht kopiert – danach meldet sich jeder neu an
+      return ok({ database: await store.moveMain(body), relogin: true });
+    }
   }
 
   const m = p.match(/^\/api\/platform\/tenants\/([\w-]+)(\/[\w-]+)?$/);
-  const tenant = m && root.tenants.find((t) => t.id === m[1]);
+  const tenant = m && (await store.getTenant({ id: m[1] }));
   if (m && !tenant) throw new HttpError(404, 'Firma nicht gefunden.');
   const action = m?.[2];
+  const event = (topic, payload) => store.addEvent(tenant.id, { topic, subjectType: 'tenant', subjectId: tenant.id, actor: 'platform', payload });
 
   // Stammdaten (Name, Kontakt) und Status ändern
   if (tenant && method === 'PUT' && !action) {
-    const d = tenant.data;
+    let theme;
+    let settings;
     try {
       if (body.name !== undefined) {
         const name = str(body.name);
         if (!name || name.length > 80) throw new Error('Bitte einen Firmennamen (max. 80 Zeichen) angeben.');
-        const theme = currentTheme(d);
-        d.theme = normalizeTheme({ ...theme, brand: { ...theme.brand, name } });
+        const cur = currentTheme(await store.getTheme(tenant.id));
+        theme = normalizeTheme({ ...cur, brand: { ...cur.brand, name } });
       }
       if (body.contact !== undefined) {
-        const cur = safeSettings(d.settings);
-        d.settings = normalizeSettings({ ...cur, contact: { ...cur.contact, ...body.contact } });
+        const cur = safeSettings(await store.getSettings(tenant.id));
+        settings = normalizeSettings({ ...cur, contact: { ...cur.contact, ...body.contact } });
       }
     } catch (err) {
       throw new HttpError(400, err.message);
     }
+    if (body.status !== undefined && !['active', 'suspended'].includes(body.status)) throw new HttpError(400, 'Ungültiger Status.');
+    if (theme) await store.saveTheme(tenant.id, theme);
+    if (settings) await store.saveSettings(tenant.id, settings);
     if (body.status !== undefined) {
-      if (!['active', 'suspended'].includes(body.status)) throw new HttpError(400, 'Ungültiger Status.');
-      tenant.status = body.status;
-      if (body.status === 'suspended') auth.revokeTenant(tenant.id);
+      await store.updateTenant(tenant.id, { status: body.status });
+      if (body.status === 'suspended') await store.revokeSessions(tenant.id, { includeSupport: false });
     }
-    return ok({ tenant: tenantSummary(tenant) }, 200, true);
+    await event('tenant/update', { fields: Object.keys(body) });
+    return ok({ tenant: await summary(tenant.id) });
   }
 
   if (tenant && method === 'POST' && action === '/reset-password') {
     const password = newPassword();
-    tenant.passwordHash = auth.hashPassword(password);
-    tenant.mustChangePassword = true;
-    auth.revokeTenant(tenant.id);
-    return ok({ password, tenant: tenantSummary(tenant) }, 200, true);
+    await store.updateTenant(tenant.id, { passwordHash: auth.hashPassword(password), mustChangePassword: true });
+    await store.revokeSessions(tenant.id, { includeSupport: false });
+    await event('tenant/password_reset');
+    return ok({ password, tenant: await summary(tenant.id) });
   }
 
   // Support-Zugriff: Sitzung im Admin-Panel der Firma, dort als solcher gekennzeichnet
+  if (tenant && action === '/database') return tenantDatabaseRoute(store, tenant.id, method, body, 'platform');
+
   if (tenant && method === 'POST' && action === '/impersonate') {
-    return ok({ token: auth.createSession({ role: 'tenant', tenantId: tenant.id, via: 'platform' }), slug: tenant.slug });
+    await event('tenant/support_access');
+    return ok({ token: await newSession(store, { role: 'tenant', tenantId: tenant.id, via: 'platform' }), slug: tenant.slug });
   }
 
   if (tenant && method === 'POST' && action === '/delete') {
     if (str(body.confirm) !== tenant.slug) throw new HttpError(400, `Zur Bestätigung bitte das Kürzel „${tenant.slug}“ eingeben.`);
-    root.tenants.splice(root.tenants.indexOf(tenant), 1);
-    auth.revokeTenant(tenant.id, { includeSupport: true });
-    return ok({ ok: true }, 200, true);
+    await store.deleteTenant(tenant.id);
+    return ok({ ok: true });
   }
 
   throw new HttpError(404, 'Unbekannte Anfrage.');
 }
 
-/** Routen eines Restaurants. db = Daten der Firma, isAdmin = gültige Admin-Sitzung für genau diese Firma. */
-function route(db, { method, path: p, query: q, body = {}, token, isAdmin }, auth) {
-  const ok = (data, status = 200, changed = false) => ({ status, data, changed });
-  const withTableName = (b) => ({ ...b, tableName: (db.tables.find((t) => t.id === b.tableId) || {}).name || '?' });
+/** Routen eines Restaurants. isAdmin = gültige Admin-Sitzung für genau diese Firma, actor = wer handelt (Protokoll). */
+async function route(store, tenant, { method, path: p, query: q, body = {}, token, isAdmin, customerId, actor }, auth) {
+  const tid = tenant.id;
   let m;
+  const event = (topic, subjectType, subjectId, payload) => store.addEvent(tid, { topic, subjectType, subjectId, actor, payload });
+  const settings = async () => safeSettings(await store.getSettings(tid));
+  const plan = () => store.getFloorplan(tid);
+  const bookingCtx = async () => ({ tables: (await plan()).tables, settings: await settings(), menu: () => store.getMenu(tid) });
+  // Buchung speichern; der Speicher prüft Überschneidungen atomar
+  const saveBooking = async (booking, isNew, ctx) => {
+    if (!(await store.saveBooking(tid, booking, { isNew }))) {
+      const table = ctx.tables.find((t) => t.id === booking.tableId);
+      throw new HttpError(409, `Tisch ${table.name} ist in diesem Zeitraum bereits reserviert.`);
+    }
+    const saved = await store.getBooking(tid, booking.id);
+    // Protokoll ohne personenbezogene Daten
+    await event(isNew ? 'bookings/create' : 'bookings/update', 'booking', booking.id, { code: booking.code, date: booking.date, start: booking.start, end: booking.end, tableId: booking.tableId, guests: booking.guests, orderTotal: booking.order?.total ?? 0 });
+    return saved;
+  };
 
   // ---- öffentlich
   if (method === 'GET' && p === '/api/config') {
-    return ok({ restaurant: currentTheme(db).brand.name, settings: safeSettings(db.settings), serverTime: new Date().toISOString() });
+    return ok({ restaurant: currentTheme(await store.getTheme(tid)).brand.name, settings: await settings(), serverTime: new Date().toISOString() });
   }
 
   // Design des Buchungs-Plugins (Farben, Logo, Texte) – öffentlich, enthält keine personenbezogenen Daten
   if (method === 'GET' && p === '/api/theme') {
-    return ok({ theme: currentTheme(db) });
+    return ok({ theme: currentTheme(await store.getTheme(tid)) });
   }
 
   if (method === 'GET' && p === '/api/menu') {
-    return ok({ menu: db.menu });
+    return ok({ menu: await store.getMenu(tid) });
   }
 
   if (method === 'GET' && p === '/api/tables') {
-    return ok({ tables: db.tables, floors: db.floors });
+    const { tables, floors } = await plan();
+    return ok({ tables, floors });
   }
 
   if (method === 'GET' && p === '/api/availability') {
     const date = q.get('date');
     if (!isDate(date)) throw new HttpError(400, 'Ungültiges Datum.');
-    const out = Object.fromEntries(db.tables.map((t) => [t.id, []]));
-    for (const b of db.bookings.filter((x) => x.date === date).sort(byDateTime)) {
+    const { tables } = await plan();
+    const out = Object.fromEntries(tables.map((t) => [t.id, []]));
+    for (const b of await store.listBookings(tid, { from: date, to: date })) {
       if (out[b.tableId]) out[b.tableId].push(publicSlot(b));
     }
     return ok({ date, bookings: out });
   }
 
   if (method === 'GET' && (m = p.match(/^\/api\/tables\/([\w-]+)\/calendar$/))) {
-    const table = db.tables.find((t) => t.id === m[1]);
+    const table = (await plan()).tables.find((t) => t.id === m[1]);
     if (!table) throw new HttpError(404, 'Tisch nicht gefunden.');
     const month = q.get('month');
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')) throw new HttpError(400, 'Ungültiger Monat.');
     const days = {};
-    for (const b of db.bookings.filter((x) => x.tableId === table.id && x.date.startsWith(month + '-')).sort(byDateTime)) {
+    for (const b of await store.listBookings(tid, { tableId: table.id, from: `${month}-01`, to: `${month}-31` })) {
       (days[b.date] ||= []).push(publicSlot(b));
     }
     return ok({ tableId: table.id, month, days });
@@ -838,16 +912,76 @@ function route(db, { method, path: p, query: q, body = {}, token, isAdmin }, aut
   // Eigene Buchung abrufen (für Wallet-Pass, PDF, Kalender) – wie bei Airlines mit Buchungscode + Nachname
   if (method === 'GET' && p === '/api/bookings/lookup') {
     const code = str(q.get('code')).toUpperCase();
-    const name = str(q.get('name')).toLowerCase();
-    const b = code && name && db.bookings.find((x) => x.code === code && x.lastName.toLowerCase() === name);
+    const name = str(q.get('name'));
+    const b = code && name ? await store.findBooking(tid, { code, lastName: name }) : null;
     if (!b) throw new HttpError(404, 'Keine Buchung zu diesem Code und Nachnamen gefunden.');
-    return ok({ booking: withTableName(b) });
+    return ok({ booking: b });
   }
 
   if (method === 'POST' && p === '/api/bookings') {
-    const booking = buildBooking(db, body, null, false);
-    db.bookings.push(booking);
-    return ok({ booking: withTableName(booking) }, 201, true);
+    const ctx = await bookingCtx();
+    const account = customerId && (await store.getAccount(tid, { customerId }));
+    // Angemeldet: Name und E-Mail kommen aus dem Konto, die Buchung erscheint unter „Meine Buchungen“
+    const input = account ? { ...body, firstName: account.firstName, lastName: account.lastName, email: account.email } : body;
+    const booking = await buildBooking(ctx, input, null, false);
+    if (account) booking.accountId = account.customerId;
+    return ok({ booking: await saveBooking(booking, true, ctx) }, 201);
+  }
+
+  // ---- Gastkonto (je Restaurant, wie Kundenkonten bei Shopify)
+  if (p.startsWith('/api/account')) {
+    const profile = (a) => ({ email: a.email, firstName: a.firstName, lastName: a.lastName, createdAt: a.createdAt });
+    const login = async (a) => {
+      await store.updateAccount(tid, a.customerId, { lastLoginAt: new Date().toISOString() });
+      return newSession(store, { role: 'customer', tenantId: tid, customerId: a.customerId });
+    };
+
+    if (method === 'POST' && p === '/api/account/register') {
+      const person = personFields(body);
+      const passwordHash = auth.hashPassword(validNewPassword(body.password));
+      const id = await store.createAccount(tid, { ...person, passwordHash });
+      if (!id) throw new HttpError(409, 'Für diese E-Mail gibt es bereits ein Konto. Bitte melden Sie sich an.');
+      const account = await store.getAccount(tid, { customerId: id });
+      await store.addEvent(tid, { topic: 'accounts/create', subjectType: 'customer', subjectId: id, actor: 'guest' });
+      return ok({ token: await login(account), account: profile(account) }, 201);
+    }
+
+    if (method === 'POST' && p === '/api/account/login') {
+      const account = await store.getAccount(tid, { email: str(body.email).toLowerCase() });
+      if (!account || !auth.verifyPassword(String(body.password || ''), account.passwordHash)) throw new HttpError(401, 'E-Mail oder Passwort ist falsch.');
+      return ok({ token: await login(account), account: profile(account) });
+    }
+
+    const account = customerId && (await store.getAccount(tid, { customerId }));
+    if (!account) throw new HttpError(401, 'Bitte melden Sie sich an.');
+
+    if (method === 'POST' && p === '/api/account/logout') {
+      await store.deleteSession(token);
+      return ok({ ok: true });
+    }
+
+    if (method === 'GET' && p === '/api/account') {
+      return ok({ account: profile(account), bookings: await store.listBookings(tid, { accountId: account.customerId }) });
+    }
+
+    if (method === 'PUT' && p === '/api/account') {
+      const { firstName, lastName } = personFields({ ...body, email: account.email });
+      const patch = { firstName, lastName };
+      let newToken;
+      if (body.next) {
+        if (!auth.verifyPassword(String(body.current ?? ''), account.passwordHash)) throw new HttpError(400, 'Das aktuelle Passwort ist falsch.');
+        patch.passwordHash = auth.hashPassword(validNewPassword(body.next, String(body.current)));
+      }
+      await store.updateAccount(tid, account.customerId, patch);
+      if (patch.passwordHash) {
+        // andere Geräte abmelden, dieses bleibt mit neuem Token angemeldet
+        await store.revokeSessions(tid, { customerId: account.customerId });
+        newToken = await newSession(store, { role: 'customer', tenantId: tid, customerId: account.customerId });
+      }
+      await store.addEvent(tid, { topic: 'accounts/update', subjectType: 'customer', subjectId: account.customerId, actor: 'guest' });
+      return ok({ account: profile({ ...account, firstName, lastName }), ...(newToken ? { token: newToken } : {}) });
+    }
+    throw new HttpError(404, 'Unbekannte Anfrage.');
   }
 
   // ---- Admin
@@ -855,50 +989,44 @@ function route(db, { method, path: p, query: q, body = {}, token, isAdmin }, aut
     if (!isAdmin) throw new HttpError(401, 'Nicht angemeldet.');
 
     if (method === 'POST' && p === '/api/admin/logout') {
-      auth.logout(token);
+      await store.deleteSession(token);
       return ok({ ok: true });
     }
 
     if (method === 'GET' && p === '/api/admin/bookings') {
       const from = q.get('from');
       const to = q.get('to');
-      const tableId = q.get('tableId');
-      const search = str(q.get('q')).toLowerCase();
-      let list = db.bookings.map(withTableName);
-      if (isDate(from)) list = list.filter((b) => b.date >= from);
-      if (isDate(to)) list = list.filter((b) => b.date <= to);
-      if (tableId) list = list.filter((b) => b.tableId === tableId);
-      if (search) {
-        list = list.filter((b) =>
-          [b.firstName, b.lastName, b.email, b.code, b.tableName, `${b.firstName} ${b.lastName}`, ...(b.order?.items || []).map((i) => i.name)].some((v) =>
-            String(v).toLowerCase().includes(search)
-          )
-        );
-      }
-      return ok({ bookings: list.sort(byDateTime) });
+      return ok({
+        bookings: await store.listBookings(tid, {
+          from: isDate(from) ? from : undefined,
+          to: isDate(to) ? to : undefined,
+          tableId: q.get('tableId') || undefined,
+          q: str(q.get('q')).toLowerCase() || undefined,
+        }),
+      });
     }
 
     if (method === 'POST' && p === '/api/admin/bookings') {
-      const booking = buildBooking(db, body, null, true);
-      db.bookings.push(booking);
-      return ok({ booking: withTableName(booking) }, 201, true);
+      const ctx = await bookingCtx();
+      const booking = await buildBooking(ctx, body, null, true);
+      return ok({ booking: await saveBooking(booking, true, ctx) }, 201);
     }
 
     if ((m = p.match(/^\/api\/admin\/bookings\/([\w-]+)$/))) {
-      const idx = db.bookings.findIndex((b) => b.id === m[1]);
-      if (idx === -1) throw new HttpError(404, 'Buchung nicht gefunden.');
+      const existing = await store.getBooking(tid, m[1]);
+      if (!existing) throw new HttpError(404, 'Buchung nicht gefunden.');
       if (method === 'PUT') {
-        const booking = buildBooking(db, body, db.bookings[idx], true);
-        db.bookings[idx] = booking;
-        return ok({ booking: withTableName(booking) }, 200, true);
+        const ctx = await bookingCtx();
+        const booking = await buildBooking(ctx, body, existing, true);
+        return ok({ booking: await saveBooking(booking, false, ctx) });
       }
       if (method === 'DELETE') {
-        db.bookings.splice(idx, 1);
-        return ok({ ok: true }, 200, true);
+        await store.deleteBooking(tid, existing.id);
+        await event('bookings/delete', 'booking', existing.id, { code: existing.code, date: existing.date });
+        return ok({ ok: true });
       }
     }
 
-    // Kompletten Grundriss (alle Stockwerke + Tische) in einem Schritt speichern
     if (method === 'PUT' && p === '/api/admin/menu') {
       let menu;
       try {
@@ -906,19 +1034,24 @@ function route(db, { method, path: p, query: q, body = {}, token, isAdmin }, aut
       } catch (err) {
         throw new HttpError(400, err.message);
       }
-      db.menu = menu;
-      return ok({ menu }, 200, true);
+      await store.saveMenu(tid, menu);
+      await event('menu/update', 'menu', '', { categories: menu.categories.length, items: menu.items.length });
+      return ok({ menu });
     }
 
+    // ---- Eigener Datenbank-Server des Restaurants (Reiter „Einstellungen“)
+    if (p === '/api/admin/database') return tenantDatabaseRoute(store, tid, method, body, actor);
+
     if (method === 'PUT' && p === '/api/admin/settings') {
-      let settings;
+      let s;
       try {
-        settings = normalizeSettings(body.settings);
+        s = normalizeSettings(body.settings);
       } catch (err) {
         throw new HttpError(400, err.message);
       }
-      db.settings = settings;
-      return ok({ settings }, 200, true);
+      await store.saveSettings(tid, s);
+      await event('settings/update', 'settings', '');
+      return ok({ settings: s });
     }
 
     if (method === 'PUT' && p === '/api/admin/theme') {
@@ -928,10 +1061,12 @@ function route(db, { method, path: p, query: q, body = {}, token, isAdmin }, aut
       } catch (err) {
         throw new HttpError(400, err.message);
       }
-      db.theme = theme;
-      return ok({ theme }, 200, true);
+      await store.saveTheme(tid, theme);
+      await event('theme/update', 'theme', '');
+      return ok({ theme });
     }
 
+    // Kompletten Grundriss (alle Stockwerke + Tische) in einem Schritt speichern
     if (method === 'PUT' && p === '/api/admin/floorplan') {
       if (!Array.isArray(body.floors) || !body.floors.length || body.floors.length > LAYOUT_LIMITS.maxFloors) {
         throw new HttpError(400, `Es muss mindestens ein Stockwerk geben (max. ${LAYOUT_LIMITS.maxFloors}).`);
@@ -949,7 +1084,8 @@ function route(db, { method, path: p, query: q, body = {}, token, isAdmin }, aut
       if (!Array.isArray(body.tables) || body.tables.length > LAYOUT_LIMITS.maxTables) {
         throw new HttpError(400, 'Ungültige Tischliste.');
       }
-      const byId = new Map(db.tables.map((t) => [t.id, t]));
+      const current = await plan();
+      const byId = new Map(current.tables.map((t) => [t.id, t]));
       const kept = new Set();
       const names = new Set();
       const tables = body.tables.map((input) => {
@@ -976,9 +1112,10 @@ function route(db, { method, path: p, query: q, body = {}, token, isAdmin }, aut
       });
 
       const today = dateStr(new Date());
-      const blocked = db.tables
+      const upcoming = await store.listBookings(tid, { from: today });
+      const blocked = current.tables
         .filter((t) => !kept.has(t.id))
-        .map((t) => ({ t, n: db.bookings.filter((b) => b.tableId === t.id && b.date >= today).length }))
+        .map((t) => ({ t, n: upcoming.filter((b) => b.tableId === t.id).length }))
         .filter((x) => x.n);
       if (blocked.length) {
         throw new HttpError(
@@ -988,49 +1125,99 @@ function route(db, { method, path: p, query: q, body = {}, token, isAdmin }, aut
         );
       }
 
-      db.floors = floors;
-      db.tables = tables;
-      db.bookings = db.bookings.filter((b) => kept.has(b.tableId));
+      // entfernte Tische verlieren ihre (vergangenen) Buchungen – wie bisher
+      await store.saveFloorplan(tid, { floors, tables });
+      await event('floorplan/update', 'floorplan', '', { floors: floors.length, tables: tables.length });
 
-      const warnings = db.bookings
-        .filter((b) => b.date >= today)
+      const warnings = upcoming
         .map((b) => ({ b, t: tables.find((t) => t.id === b.tableId) }))
-        .filter(({ b, t }) => b.guests > t.seats)
+        .filter(({ b, t }) => t && b.guests > t.seats)
         .sort((a, c) => byDateTime(a.b, c.b))
         .map(({ b, t }) => `${b.date} ${b.start} Uhr: ${b.guests} Personen an Tisch ${t.name} (nur ${t.seats} Plätze)`);
-      return ok({ floors, tables, warnings }, 200, true);
+      return ok({ floors, tables, warnings });
     }
 
     if (method === 'POST' && p === '/api/admin/tables') {
-      let n = db.tables.length + 1;
-      while (db.tables.some((t) => t.name.toLowerCase() === `t${n}`)) n++;
-      const table = buildTable(
-        db,
-        { name: `T${n}`, shape: 'round', x: 470, y: 330, w: 70, h: 70, seats: 4, area: 'Gastraum', ...body },
-        null
-      );
-      db.tables.push(table);
-      return ok({ table }, 201, true);
+      const current = await plan();
+      let n = current.tables.length + 1;
+      while (current.tables.some((t) => t.name.toLowerCase() === `t${n}`)) n++;
+      const table = buildTable(current, { name: `T${n}`, shape: 'round', x: 470, y: 330, w: 70, h: 70, seats: 4, area: 'Gastraum', ...body }, null);
+      while (current.tables.some((t) => t.id === table.id)) table.id = 't' + hex(3);
+      await store.saveTable(tid, table);
+      await event('tables/create', 'table', table.id);
+      return ok({ table }, 201);
     }
 
     if ((m = p.match(/^\/api\/admin\/tables\/([\w-]+)$/))) {
-      const idx = db.tables.findIndex((t) => t.id === m[1]);
-      if (idx === -1) throw new HttpError(404, 'Tisch nicht gefunden.');
+      const current = await plan();
+      const existing = current.tables.find((t) => t.id === m[1]);
+      if (!existing) throw new HttpError(404, 'Tisch nicht gefunden.');
       if (method === 'PUT') {
-        const table = buildTable(db, body, db.tables[idx]);
-        db.tables[idx] = table;
-        return ok({ table }, 200, true);
+        const table = buildTable(current, body, existing);
+        await store.saveTable(tid, table);
+        await event('tables/update', 'table', table.id);
+        return ok({ table });
       }
       if (method === 'DELETE') {
-        const today = dateStr(new Date());
-        const upcoming = db.bookings.filter((b) => b.tableId === m[1] && b.date >= today).length;
+        const upcoming = (await store.listBookings(tid, { tableId: m[1], from: dateStr(new Date()) })).length;
         if (upcoming) {
           throw new HttpError(409, `Der Tisch hat noch ${upcoming} kommende Buchung(en). Bitte diese zuerst verschieben oder löschen.`);
         }
-        db.tables.splice(idx, 1);
-        db.bookings = db.bookings.filter((b) => b.tableId !== m[1]);
-        return ok({ ok: true }, 200, true);
+        await store.deleteTable(tid, m[1]);
+        await event('tables/delete', 'table', m[1]);
+        return ok({ ok: true });
       }
+    }
+
+    // ---- Gäste (aus den Buchungen über die E-Mail zusammengeführt)
+    if (method === 'GET' && p === '/api/admin/customers') {
+      return ok({ customers: await store.listCustomers(tid, { q: str(q.get('q')).toLowerCase() || undefined }) });
+    }
+
+    // ---- Gespeicherte Berichte der Auswertung
+    if (method === 'GET' && p === '/api/admin/reports') {
+      return ok({ reports: await store.listReports(tid) });
+    }
+    if (method === 'POST' && p === '/api/admin/reports') {
+      const name = str(body.name).slice(0, 80);
+      const dim = /^[a-zA-Z]{0,32}$/;
+      if (!name) throw new HttpError(400, 'Bitte einen Namen für den Bericht angeben.');
+      if (!/^[a-zA-Z]{1,32}$/.test(str(body.measure)) || !/^[a-zA-Z]{1,32}$/.test(str(body.rows)) || !dim.test(str(body.cols))) throw new HttpError(400, 'Ungültiger Bericht.');
+      const report = { id: newId(), name, measure: str(body.measure), rows: str(body.rows), cols: str(body.cols), view: body.view === 'bar' ? 'bar' : 'table' };
+      return ok({ report: await store.saveReport(tid, report) }, 201);
+    }
+    if (method === 'DELETE' && (m = p.match(/^\/api\/admin\/reports\/([\w-]+)$/))) {
+      await store.deleteReport(tid, m[1]);
+      return ok({ ok: true });
+    }
+
+    // ---- Plugin-Schnittstelle: Metafields (Zusatzfelder) und Ereignisprotokoll
+    if (method === 'GET' && p === '/api/admin/metafields') {
+      return ok({ metafields: await store.listMetafields(tid, { ownerType: q.get('ownerType') || undefined, ownerId: q.get('ownerId') || undefined, namespace: q.get('namespace') || undefined }) });
+    }
+    if (method === 'PUT' && p === '/api/admin/metafields') {
+      const mf = validateMetafield(body);
+      if (mf.ownerType === 'tenant') mf.ownerId = tid;
+      const exists = {
+        tenant: () => true,
+        booking: async () => !!(await store.getBooking(tid, mf.ownerId)),
+        table: async () => (await plan()).tables.some((t) => t.id === mf.ownerId),
+        menu_item: async () => (await store.getMenu(tid)).items.some((i) => i.id === mf.ownerId),
+        customer: async () => (await store.listCustomers(tid, { id: mf.ownerId })).length > 0,
+      }[mf.ownerType];
+      if (!(await exists())) throw new HttpError(404, `${mf.ownerType} „${mf.ownerId}“ nicht gefunden.`);
+      const saved = await store.setMetafield(tid, mf);
+      await event('metafields/update', mf.ownerType, mf.ownerId, { namespace: mf.namespace, key: mf.key });
+      return ok({ metafield: saved });
+    }
+    if (method === 'DELETE' && (m = p.match(/^\/api\/admin\/metafields\/(\d+)$/))) {
+      if (!(await store.deleteMetafield(tid, Number(m[1])))) throw new HttpError(404, 'Metafield nicht gefunden.');
+      return ok({ ok: true });
+    }
+    if (method === 'GET' && p === '/api/admin/events') {
+      const since = Number(q.get('since')) || 0;
+      const limit = Math.min(500, Math.max(1, Number(q.get('limit')) || 100));
+      return ok({ events: await store.listEvents(tid, { since, limit, topic: q.get('topic') || undefined }) });
     }
   }
 

@@ -3,6 +3,7 @@ import {
   monthLabel, durationLabel, isBusyAt, overlaps, withTenant, tenantSlug,
 } from './util.js';
 import { icsFor, googleCalendarUrl, pdfFor, download } from './ticket.js';
+import { initAccount, currentAccount, accountToken, onAccountChange, openAccount } from './account.js';
 import { renderFloor } from './floorplan.js';
 import { dayHours, isOpenAt, rangesLabel } from './settings.js';
 import { applyTheme, normalizeTheme } from './theme.js';
@@ -227,7 +228,24 @@ async function openModal(table) {
 
   await loadMonth(modal.viewMonth);
   renderModal();
-  form.firstName.focus({ preventScroll: true });
+  fillFromAccount();
+  if (!currentAccount()) form.firstName.focus({ preventScroll: true });
+}
+
+/** Angemeldet: Name und E-Mail aus dem Gastkonto eintragen (nicht änderbar – die Buchung gehört zum Konto). */
+function fillFromAccount() {
+  const a = PREVIEW ? null : currentAccount();
+  for (const k of ['firstName', 'lastName', 'email']) {
+    if (a) form[k].value = a[k];
+    else if (form[k].readOnly) form[k].value = ''; // nach dem Abmelden leeren
+    form[k].readOnly = !!a;
+  }
+  const note = $('#b-account');
+  note.hidden = PREVIEW;
+  note.innerHTML = a
+    ? `Angemeldet als <b>${esc(a.firstName)} ${esc(a.lastName)}</b> – die Reservierung erscheint in Ihrem Konto.`
+    : 'Schon Gast bei uns? <button type="button" class="link-btn" data-acc="login">Anmelden</button> und Ihre Daten werden eingetragen.';
+  note.querySelector('[data-acc]')?.addEventListener('click', () => openAccount('login'));
 }
 
 function closeModal() {
@@ -762,6 +780,7 @@ function bindEvents() {
     try {
       const { booking } = await api('/api/bookings', {
         method: 'POST',
+        token: accountToken(),
         body: {
           tableId: modal.table.id,
           firstName: fd.firstName,
@@ -855,6 +874,11 @@ async function init() {
     document.documentElement.classList.remove('theme-loading');
   }
   setData(await api('/api/tables'));
+  if (PREVIEW) $('#account-btn').hidden = true;
+  else await initAccount();
+  onAccountChange(() => {
+    if (modal.table) fillFromAccount();
+  });
   // Welche Wallet-Pässe bietet der Server an? (Demo-Modus: keine)
   state.wallet = await api('/api/wallet').catch(() => ({}));
 
