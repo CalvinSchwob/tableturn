@@ -1,6 +1,9 @@
 import { api, toMin, fromMin, dateStr, addDays, nowMinutes, esc, formatDateLong, formatDateShort, parseDate, isBusyAt } from './util.js';
 import { createEditor } from './editor.js';
 import { createDesignEditor } from './design.js';
+import { createMenuEditor } from './menu-admin.js';
+import { createKitchen } from './kitchen.js';
+import { formatPrice, orderCount, orderSummary, orderListHtml, orderBreakdown } from './menu.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -91,6 +94,8 @@ async function reloadCurrent() {
   if (S.tab === 'plan') await loadPlan();
   else if (S.tab === 'list') await loadList();
   else if (S.tab === 'design') await design.load();
+  else if (S.tab === 'menu') await menuEditor.load();
+  else if (S.tab === 'kitchen') await kitchen.load(() => S.tables);
   else await editor.load();
 }
 
@@ -135,7 +140,7 @@ function renderGantt() {
       const e = toMin(b.end);
       html += `<button type="button" class="g-blk" data-id="${b.id}" style="left:${pct(a)};width:calc(${pct(e)} - ${pct(a)})"
           title="${esc(`${b.start}–${b.end} · ${b.firstName} ${b.lastName} · ${b.guests} Pers. · ${b.email}`)}">
-          <b>${esc(b.start)}–${esc(b.end)}</b> ${esc(b.lastName)} (${b.guests})</button>`;
+          <b>${esc(b.start)}–${esc(b.end)}</b> ${esc(b.lastName)} (${b.guests})${b.order ? ` <span class="g-order" title="${esc(orderSummary(b.order))}">🍽 ${orderCount(b.order)}</span>` : ''}</button>`;
     }
     html += `</div></div>`;
   }
@@ -175,18 +180,19 @@ async function loadList() {
         <td><a href="mailto:${esc(b.email)}">${esc(b.email)}</a></td>
         <td>${b.guests}</td>
         <td><code>${esc(b.code)}</code></td>
+        <td>${b.order ? `<button type="button" class="pill pill-btn" data-edit="${b.id}" title="${esc(orderSummary(b.order))}">🍽 ${formatPrice(b.order.total)}</button><br><small class="muted">${orderBreakdown(b.order)}${b.order.note ? ' · mit Anmerkung' : ''}</small>` : '<span class="muted">–</span>'}</td>
         <td class="actions"><button type="button" class="btn ghost small" data-edit="${b.id}">Bearbeiten</button></td>
       </tr>`
         )
         .join('')
-    : '<tr><td colspan="8" class="muted center">Keine Buchungen gefunden.</td></tr>';
+    : '<tr><td colspan="9" class="muted center">Keine Buchungen gefunden.</td></tr>';
   $('#l-count').textContent = `${bookings.length} Buchung(en)`;
 }
 
 function exportCsv() {
-  const head = ['Datum', 'Von', 'Bis', 'Tisch', 'Stockwerk', 'Vorname', 'Nachname', 'E-Mail', 'Personen', 'Code', 'Erstellt'];
+  const head = ['Datum', 'Von', 'Bis', 'Tisch', 'Stockwerk', 'Vorname', 'Nachname', 'E-Mail', 'Personen', 'Code', 'Vorbestellung', 'Anmerkung', 'Summe (EUR)', 'Erstellt'];
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = S.listBookings.map((b) => [b.date, b.start, b.end, b.tableName, floorOf(b.tableId), b.firstName, b.lastName, b.email, b.guests, b.code, b.createdAt].map(q).join(';'));
+  const rows = S.listBookings.map((b) => [b.date, b.start, b.end, b.tableName, floorOf(b.tableId), b.firstName, b.lastName, b.email, b.guests, b.code, orderSummary(b.order), b.order?.note || '', b.order ? (b.order.total / 100).toFixed(2).replace('.', ',') : '', b.createdAt].map(q).join(';'));
   const blob = new Blob(['﻿' + [head.join(';'), ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -199,6 +205,8 @@ function exportCsv() {
 
 let editor;
 let design;
+let menuEditor;
+let kitchen;
 
 // ------------------------------------------------------------ Buchung bearbeiten
 
@@ -231,6 +239,14 @@ function openEdit(booking, defaults = {}) {
     ? `Code <code>${esc(booking.code)}</code> · erstellt ${esc(new Date(booking.createdAt).toLocaleString('de-DE'))}${booking.updatedAt ? ` · geändert ${esc(new Date(booking.updatedAt).toLocaleString('de-DE'))}` : ''}`
     : 'Wird direkt im System angelegt.';
   $('#e-delete').hidden = !booking;
+  $('#e-order').innerHTML = booking?.order
+    ? `<div class="e-order">
+        <div class="cart-head"><b>🍽 Vorbestellung</b><span class="muted small">fertig zur Ankunft um ${esc(booking.start)} Uhr</span></div>
+        ${orderListHtml(booking.order.items)}
+        ${booking.order.note ? `<p class="k-note">📝 ${esc(booking.order.note)}</p>` : ''}
+        <div class="cart-total"><span>${orderBreakdown(booking.order)} · zahlbar vor Ort</span><b>${formatPrice(booking.order.total)}</b></div>
+      </div>`
+    : '';
   showEditError('');
   $('#edit-modal').hidden = false;
   (booking ? eForm.start : eForm.firstName).focus();
@@ -271,7 +287,9 @@ function bindEvents() {
   $('#logout').addEventListener('click', async () => {
     if (editor.isDirty() && !confirm('Der Grundriss hat ungespeicherte Änderungen. Trotzdem abmelden und verwerfen?')) return;
     if (design.isDirty() && !confirm('Das Design hat ungespeicherte Änderungen. Trotzdem abmelden und verwerfen?')) return;
+    if (menuEditor.isDirty() && !confirm('Die Speisekarte hat ungespeicherte Änderungen. Trotzdem abmelden und verwerfen?')) return;
     design.discardSilently();
+    menuEditor.discardSilently();
     editor.discardSilently();
     await call('/api/admin/logout', { method: 'POST' }).catch(() => {});
     showLogin();
@@ -364,6 +382,8 @@ async function init() {
       S.floors = floors;
     },
   });
+  menuEditor = createMenuEditor({ api, call, toast, onSaved: () => {} });
+  kitchen = createKitchen({ call, openEdit });
   design = createDesignEditor({
     api,
     call,

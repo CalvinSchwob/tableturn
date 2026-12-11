@@ -4,6 +4,7 @@ import {
 } from './util.js';
 import { renderFloor } from './floorplan.js';
 import { applyTheme, normalizeTheme } from './theme.js';
+import { ALLERGENS, ADDITIVES, DIETS, tagLabel, formatPrice, offerLabel, offerStatus, matchesFilter, orderListHtml, orderBreakdown } from './menu.js';
 
 const $ = (s) => document.querySelector(s);
 // Vorschau im Design-Editor (Admin): Design kommt per postMessage, Buchungen werden nicht gespeichert
@@ -28,7 +29,12 @@ const modal = {
   viewMonth: null,
   months: {}, // 'YYYY-MM' -> { 'YYYY-MM-DD': [{start,end}] }
   preferredStart: null,
+  cart: new Map(), // itemId -> Menge (Vorbestellung)
+  note: '',
 };
+
+// Digitale Speisekarte + Filter der Gästeansicht
+const menu = { data: { categories: [], items: [] }, diet: '', exclude: [], q: '', onlyOffered: false };
 
 const form = $('#b-form');
 
@@ -174,6 +180,14 @@ async function openModal(table) {
   form.date.value = modal.date;
   form.start.innerHTML = '';
   showError('');
+  modal.cart = new Map();
+  modal.note = '';
+  try {
+    menu.data = (await api('/api/menu')).menu;
+  } catch {
+    /* ohne Karte weiter buchbar */
+  }
+  renderMenuFilters();
 
   $('#m-body').hidden = false;
   $('#m-confirm').hidden = true;
@@ -208,6 +222,151 @@ function renderModal() {
   renderCalendar();
   renderStartOptions();
   renderDay();
+  renderMenu();
+}
+
+// ------------------------------------------------------------ Speisekarte & Vorbestellung
+
+const itemById = (id) => menu.data.items.find((i) => i.id === id);
+const catById = (id) => menu.data.categories.find((c) => c.id === id);
+const offerNow = (item) => offerStatus(item, modal.date, form.start.value);
+
+function renderMenuFilters() {
+  const section = $('#menu-section');
+  section.hidden = !menu.data.items.length;
+  if (section.hidden) return;
+  $('#menu-filters').innerHTML = `
+    <div class="segmented small" role="radiogroup" aria-label="Ernährungsform">
+      <button type="button" data-diet="" class="${menu.diet ? '' : 'active'}">Alle</button>
+      ${['pescetarian', 'vegetarian', 'vegan']
+        .map((d) => `<button type="button" data-diet="${d}" class="${menu.diet === d ? 'active' : ''}">${DIETS[d].icon} ${DIETS[d].name}</button>`)
+        .join('')}
+    </div>
+    <details class="allergen-filter">
+      <summary>Ohne Allergene${menu.exclude.length ? ` <b class="count">${menu.exclude.length}</b>` : ''}</summary>
+      <div class="allergen-grid">
+        ${Object.entries(ALLERGENS)
+          .map(([k, n]) => `<label class="check"><input type="checkbox" data-exclude="${k}" ${menu.exclude.includes(k) ? 'checked' : ''}> <b>${k}</b> ${n}</label>`)
+          .join('')}
+      </div>
+    </details>
+    <input type="search" id="menu-q" placeholder="Gericht suchen …" value="${esc(menu.q)}" aria-label="Gericht suchen">
+    <label class="check small"><input type="checkbox" id="menu-only" ${menu.onlyOffered ? 'checked' : ''}> Nur zu meiner Uhrzeit bestellbar</label>`;
+}
+
+function dishHtml(item) {
+  const st = offerNow(item);
+  const qty = modal.cart.get(item.id) || 0;
+  const diet = DIETS[item.diet];
+  const label = offerLabel(item);
+  const meta = [
+    item.allergens.length && `Allergene: ${item.allergens.map((a) => `<abbr title="${esc(ALLERGENS[a])}">${a}</abbr>`).join(', ')}`,
+    item.additives.length && `Zusatzstoffe: ${item.additives.map((a) => `<abbr title="${esc(ADDITIVES[a])}">${a}</abbr>`).join(', ')}`,
+    item.kcal && `${item.kcal} kcal`,
+  ].filter(Boolean);
+  return `<article class="dish ${st.ok ? '' : 'off'} ${qty ? 'in-cart' : ''}" data-item="${esc(item.id)}">
+    <div class="dish-main">
+      <div class="dish-title"><b>${esc(item.name)}</b>
+        ${diet && item.diet !== 'meat' ? `<span class="diet diet-${item.diet}" title="${esc(diet.name)}">${diet.icon} ${esc(diet.short)}</span>` : ''}
+        ${item.tags.map((t) => `<span class="tag">${esc(tagLabel(t))}</span>`).join('')}
+      </div>
+      ${item.description ? `<p class="dish-desc">${esc(item.description)}</p>` : ''}
+      ${meta.length ? `<div class="dish-meta">${meta.join(' · ')}</div>` : ''}
+      ${label && st.ok ? `<div class="dish-offer">⏰ ${esc(label)}</div>` : ''}
+      ${st.ok ? '' : `<div class="dish-reason">⏰ ${esc(st.reason)} – zu Ihrem Termin (${esc(formatDateLong(modal.date))}, ${esc(form.start.value || '–')} Uhr) nicht bestellbar</div>`}
+    </div>
+    <div class="dish-side">
+      <span class="price">${formatPrice(item.price)}</span>
+      ${
+        qty
+          ? `<div class="qty"><button type="button" class="icon-btn" data-dec="${esc(item.id)}" aria-label="Eins weniger">−</button><b>${qty}</b>
+             <button type="button" class="icon-btn" data-inc="${esc(item.id)}" aria-label="Eins mehr" ${st.ok ? '' : 'disabled'}>+</button></div>`
+          : `<button type="button" class="btn ghost small" data-inc="${esc(item.id)}" ${st.ok ? '' : 'disabled'}>+ Hinzufügen</button>`
+      }
+    </div>
+  </article>`;
+}
+
+function renderMenu() {
+  if ($('#menu-section').hidden) return renderCart();
+  const filter = { diet: menu.diet, exclude: menu.exclude, q: menu.q };
+  let shown = 0;
+  let total = 0;
+  const groups = menu.data.categories
+    .map((c) => {
+      const items = menu.data.items.filter((i) => i.categoryId === c.id);
+      total += items.length;
+      const vis = items.filter((i) => matchesFilter(i, c, filter) && (!menu.onlyOffered || offerNow(i).ok));
+      shown += vis.length;
+      return { c, vis };
+    })
+    .filter((g) => g.vis.length);
+  $('#menu-cats').innerHTML = groups.map(({ c }) => `<button type="button" class="chip" data-cat="${esc(c.id)}">${esc(c.name)}</button>`).join('');
+  $('#menu-list').innerHTML = groups.length
+    ? `<p class="muted small">${shown} von ${total} Gerichten & Getränken${shown < total ? ' (gefiltert)' : ''}</p>` +
+      groups
+        .map(
+          ({ c, vis }) => `<div class="menu-cat" id="menu-cat-${esc(c.id)}">
+            <h4>${esc(c.name)}</h4>${c.description ? `<p class="muted small">${esc(c.description)}</p>` : ''}
+            ${vis.map(dishHtml).join('')}</div>`
+        )
+        .join('') +
+      `<p class="muted small legend-note">Allergene: ${Object.entries(ALLERGENS).map(([k, n]) => `${k} = ${esc(n)}`).join(' · ')}</p>`
+    : '<p class="muted">Keine passenden Gerichte – bitte Filter anpassen.</p>';
+  renderCart();
+}
+
+function cartLines() {
+  return [...modal.cart].map(([id, qty]) => ({ item: itemById(id), qty })).filter((l) => l.item);
+}
+
+function renderCart() {
+  const box = $('#cart');
+  if (!menu.data.items.length) {
+    box.innerHTML = '';
+    return;
+  }
+  const lines = cartLines();
+  if (!lines.length) {
+    box.innerHTML = `<button type="button" class="btn ghost block" data-goto-menu>🍽 Speisen &amp; Getränke vorbestellen <small class="muted">(optional)</small></button>`;
+    return;
+  }
+  const order = {
+    items: lines.map(({ item, qty }) => ({
+      id: item.id,
+      name: item.name,
+      price: item.price,
+      qty,
+      kind: menu.data.categories.find((c) => c.id === item.categoryId)?.kind,
+      warn: offerNow(item).ok ? '' : `${offerNow(item).reason} – bitte entfernen oder Uhrzeit ändern`,
+    })),
+  };
+  const total = order.items.reduce((s, l) => s + l.price * l.qty, 0);
+  box.innerHTML = `<div class="cart-box">
+      <div class="cart-head"><b>🍽 Ihre Vorbestellung</b><button type="button" class="linkish-btn" data-goto-menu>Weitere hinzufügen ↓</button></div>
+      ${orderListHtml(
+        order.items,
+        (l) => `<span class="qty mini"><button type="button" data-dec="${esc(l.id)}" aria-label="${esc(l.name)}: eins weniger">−</button><b>${l.qty}</b><button type="button" data-inc="${esc(l.id)}" aria-label="${esc(l.name)}: eins mehr" ${l.warn ? 'disabled' : ''}>+</button></span>`
+      )}
+      <div class="cart-total"><span>${orderBreakdown(order)} · zahlbar vor Ort</span><b>${formatPrice(total)}</b></div>
+      <label>Anmerkungen zur Bestellung<textarea name="orderNote" rows="2" maxlength="300" placeholder="z. B. ohne Zwiebeln, Steak medium">${esc(modal.note)}</textarea></label>
+    </div>`;
+}
+
+function changeQty(id, delta) {
+  const item = itemById(id);
+  if (!item) return;
+  const qty = Math.max(0, Math.min(50, (modal.cart.get(id) || 0) + delta));
+  if (delta > 0 && !offerNow(item).ok) return;
+  if (qty) modal.cart.set(id, qty);
+  else modal.cart.delete(id);
+  showError('');
+  renderMenu();
+}
+
+function orderPayload() {
+  const items = cartLines().map(({ item, qty }) => ({ itemId: item.id, qty }));
+  return items.length ? { items, note: modal.note } : undefined;
 }
 
 function renderCalendar() {
@@ -346,6 +505,16 @@ function showConfirmation(b) {
         <div class="barcode" aria-hidden="true"></div>
       </div>
     </div>
+    ${
+      b.order
+        ? `<div class="pass-order">
+            <h3>🍽 Ihre Vorbestellung – fertig zu Ihrer Ankunft um ${esc(b.start)} Uhr</h3>
+            ${orderListHtml(b.order.items)}
+            ${b.order.note ? `<p class="k-note">📝 ${esc(b.order.note)}</p>` : ''}
+            <div class="cart-total"><span>${orderBreakdown(b.order)} · zahlbar vor Ort</span><b>${formatPrice(b.order.total)}</b></div>
+          </div>`
+        : ''
+    }
     <div class="confirm-actions">
       <button type="button" class="btn primary" data-close>Fertig</button>
     </div>`;
@@ -419,10 +588,55 @@ function bindEvents() {
   });
 
   form.date.addEventListener('change', () => setModalDate(form.date.value));
-  form.start.addEventListener('change', renderTimeline);
+  form.start.addEventListener('change', () => {
+    renderTimeline();
+    renderMenu(); // Angebotszeiten hängen von der Uhrzeit ab
+  });
   form.duration.addEventListener('change', () => {
     renderStartOptions();
     renderTimeline();
+    renderMenu();
+  });
+
+  // Speisekarte: Mengen, Filter, Kategorien
+  $('#m-body').addEventListener('click', (e) => {
+    const inc = e.target.closest('[data-inc]');
+    const dec = e.target.closest('[data-dec]');
+    if (inc || dec) {
+      e.preventDefault();
+      changeQty((inc || dec).dataset.inc || (inc || dec).dataset.dec, inc ? 1 : -1);
+      return;
+    }
+    if (e.target.closest('[data-goto-menu]')) {
+      $('#menu-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    const cat = e.target.closest('[data-cat]');
+    if (cat) document.getElementById(`menu-cat-${cat.dataset.cat}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const diet = e.target.closest('[data-diet]');
+    if (diet) {
+      menu.diet = diet.dataset.diet;
+      for (const b of document.querySelectorAll('[data-diet]')) b.classList.toggle('active', b === diet);
+      renderMenu();
+    }
+  });
+  $('#m-body').addEventListener('change', (e) => {
+    const ex = e.target.closest('[data-exclude]');
+    if (ex) {
+      menu.exclude = [...document.querySelectorAll('[data-exclude]:checked')].map((x) => x.dataset.exclude);
+      const sum = document.querySelector('.allergen-filter summary');
+      sum.innerHTML = `Ohne Allergene${menu.exclude.length ? ` <b class="count">${menu.exclude.length}</b>` : ''}`;
+      renderMenu();
+    } else if (e.target.id === 'menu-only') {
+      menu.onlyOffered = e.target.checked;
+      renderMenu();
+    }
+  });
+  $('#m-body').addEventListener('input', (e) => {
+    if (e.target.id === 'menu-q') {
+      menu.q = e.target.value.trim();
+      renderMenu();
+    } else if (e.target.name === 'orderNote') modal.note = e.target.value;
   });
 
   form.addEventListener('submit', async (e) => {
@@ -432,6 +646,10 @@ function bindEvents() {
     if (!fd.firstName.trim() || !fd.lastName.trim()) return showError('Bitte Vor- und Nachnamen angeben.');
     if (!form.email.checkValidity() || !fd.email) return showError('Bitte eine gültige E-Mail-Adresse angeben.');
     if (!fd.start) return showError('Bitte eine freie Uhrzeit wählen.');
+    const blocked = cartLines().filter((l) => !offerNow(l.item).ok);
+    if (blocked.length) {
+      return showError(`Zu Ihrem Termin nicht bestellbar: ${blocked.map((l) => l.item.name).join(', ')}. Bitte aus der Vorbestellung entfernen oder eine andere Uhrzeit wählen.`);
+    }
 
     if (PREVIEW) {
       // In der Vorschau nur die Bestätigung zeigen, nichts speichern
@@ -453,6 +671,7 @@ function bindEvents() {
           start: fd.start,
           duration: Number(fd.duration),
           guests: Number(fd.guests),
+          order: orderPayload(),
         },
       });
       showConfirmation(booking);
@@ -485,6 +704,12 @@ function previewBooking(fd = {}) {
     end: fromMin(toMin(start) + Number(fd.duration || 120)),
     guests: Number(fd.guests || state.guests),
     code: 'TT-VORSCHAU',
+    order: (() => {
+      const lines = cartLines();
+      if (!lines.length) return undefined;
+      const items = lines.map(({ item, qty }) => ({ name: item.name, price: item.price, qty }));
+      return { items, note: modal.note, total: items.reduce((s, i) => s + i.price * i.qty, 0) };
+    })(),
   };
 }
 
