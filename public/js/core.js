@@ -12,6 +12,7 @@ export const CONFIG = {
 };
 
 import { normalizeTheme } from './theme.js';
+import { seedMenu, validateMenu, buildOrder } from './menu.js';
 import { TABLE_SHAPES, POLY_ELEMENT_TYPES, SHAPE_LIMITS, normalizeTableShape, validatePoints } from './shapes.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -192,13 +193,36 @@ function seedFloors() {
   ];
 }
 
-export const seedDb = () => ({ floors: seedFloors(), tables: seedTables(), bookings: seedBookings() });
+export function seedDb() {
+  const now = new Date();
+  const menu = seedMenu(dateStr(now), dateStr(addDays(now, 1)));
+  const bookings = seedBookings();
+  // Einige Demo-Buchungen mit Vorbestellung (für Küchenplan und Buchungsdetails)
+  const orders = {
+    t11: { items: [['m-schnitzel', 3], ['m-salmon', 2], ['m-arrabbiata', 2], ['m-burrata', 2], ['m-white', 4], ['m-water', 3]], note: 'Ein Gast hat eine Nussallergie.' },
+    t16: { items: [['m-steak', 2], ['m-risotto', 1], ['m-red', 2], ['m-tiramisu', 3]], note: 'Steaks medium.' },
+    t22: { items: [['m-salmon', 1], ['m-prawns', 2], ['m-lemonade', 3]], note: '' },
+    t25: { items: [['m-schnitzel', 4], ['m-risotto', 3], ['m-arrabbiata', 2], ['m-bruschetta', 3], ['m-beer', 6], ['m-mousse', 4]], note: 'Geburtstag – bitte eine Kerze ins Dessert.' },
+    t5: { items: [['m-soup', 2], ['m-schnitzel', 2], ['m-cola', 2]], note: '' },
+  };
+  for (const b of bookings) {
+    const o = orders[b.tableId];
+    if (!o || b.start < '17:00') continue;
+    b.order = buildOrder(menu, { items: o.items.map(([itemId, qty]) => ({ itemId, qty })), note: o.note }, b.date, b.start, { checkOffer: false });
+  }
+  return { floors: seedFloors(), tables: seedTables(), bookings, menu };
+}
 
 /** Wandelt ältere Datenbestände (ein einzelner Grundriss) in Stockwerke um. */
 function migrate(db) {
   let changed = false;
   if (!Array.isArray(db.floors) || !db.floors.length) {
     db.floors = [{ id: 'f1', name: 'Erdgeschoss', ...(db.layout || seedLayout()) }];
+    changed = true;
+  }
+  if (!db.menu) {
+    const now = new Date();
+    db.menu = seedMenu(dateStr(now), dateStr(addDays(now, 1)));
     changed = true;
   }
   if ('layout' in db) {
@@ -288,6 +312,16 @@ function buildBooking(db, input, existing, isAdmin) {
     createdAt: existing ? existing.createdAt : new Date().toISOString(),
   };
   if (existing) booking.updatedAt = new Date().toISOString();
+
+  // Vorbestellung von Speisen & Getränken (Gäste nur innerhalb der Angebotszeiten)
+  if (input.order !== undefined) {
+    try {
+      const order = buildOrder(db.menu, input.order, booking.date, booking.start, { checkOffer: !isAdmin });
+      if (order) booking.order = order;
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+  } else if (existing?.order) booking.order = existing.order;
 
   if (hasConflict(db, booking, existing && existing.id)) {
     throw new HttpError(409, `Tisch ${table.name} ist in diesem Zeitraum bereits reserviert.`);
@@ -446,6 +480,10 @@ function route(db, { method, path: p, query: q, body = {}, token }, auth) {
     return ok({ theme: currentTheme(db) });
   }
 
+  if (method === 'GET' && p === '/api/menu') {
+    return ok({ menu: db.menu });
+  }
+
   if (method === 'GET' && p === '/api/tables') {
     return ok({ tables: db.tables, floors: db.floors });
   }
@@ -504,7 +542,7 @@ function route(db, { method, path: p, query: q, body = {}, token }, auth) {
       if (tableId) list = list.filter((b) => b.tableId === tableId);
       if (search) {
         list = list.filter((b) =>
-          [b.firstName, b.lastName, b.email, b.code, b.tableName, `${b.firstName} ${b.lastName}`].some((v) =>
+          [b.firstName, b.lastName, b.email, b.code, b.tableName, `${b.firstName} ${b.lastName}`, ...(b.order?.items || []).map((i) => i.name)].some((v) =>
             String(v).toLowerCase().includes(search)
           )
         );
@@ -533,6 +571,17 @@ function route(db, { method, path: p, query: q, body = {}, token }, auth) {
     }
 
     // Kompletten Grundriss (alle Stockwerke + Tische) in einem Schritt speichern
+    if (method === 'PUT' && p === '/api/admin/menu') {
+      let menu;
+      try {
+        menu = validateMenu(body.menu);
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+      db.menu = menu;
+      return ok({ menu }, 200, true);
+    }
+
     if (method === 'PUT' && p === '/api/admin/theme') {
       let theme;
       try {

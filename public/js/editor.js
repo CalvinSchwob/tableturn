@@ -422,7 +422,7 @@ export function createEditor(ctx) {
         (t) => `<button type="button" class="btn ghost small" data-add-el="${t}"><i class="pal-ico pal-${t}"></i>${esc(ELEMENT_META[t].name)}</button>`
       ).join('');
     }
-    for (const b of document.querySelectorAll('.segmented [data-mode]')) b.classList.toggle('active', b.dataset.mode === E.mode);
+    for (const b of document.querySelectorAll('#tab-tables .segmented [data-mode]')) b.classList.toggle('active', b.dataset.mode === E.mode);
   }
 
   function updateStatus() {
@@ -1197,7 +1197,7 @@ export function createEditor(ctx) {
 
   // ------------------------------------------------------------ Bedienelemente
 
-  document.querySelector('.segmented').addEventListener('click', (e) => {
+  document.querySelector('#tab-tables .segmented').addEventListener('click', (e) => {
     const b = e.target.closest('[data-mode]');
     if (b) setMode(b.dataset.mode);
   });

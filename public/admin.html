@@ -31,6 +31,8 @@
       <nav class="tabs">
         <button type="button" class="tab active" data-tab="plan">Belegungsplan</button>
         <button type="button" class="tab" data-tab="list">Alle Buchungen</button>
+        <button type="button" class="tab" data-tab="kitchen">Küche</button>
+        <button type="button" class="tab" data-tab="menu">Speisekarte <i class="dirty-dot" id="tab-menu-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
         <button type="button" class="tab" data-tab="tables">Grundriss-Editor <i class="dirty-dot" id="tab-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
         <button type="button" class="tab" data-tab="design">Design <i class="dirty-dot" id="tab-design-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
       </nav>
@@ -63,12 +65,61 @@
           <div class="table-wrap">
             <table class="data">
               <thead>
-                <tr><th>Datum</th><th>Zeit</th><th>Tisch</th><th>Name</th><th>E-Mail</th><th>Pers.</th><th>Code</th><th></th></tr>
+                <tr><th>Datum</th><th>Zeit</th><th>Tisch</th><th>Name</th><th>E-Mail</th><th>Pers.</th><th>Code</th><th>Vorbestellung</th><th></th></tr>
               </thead>
               <tbody id="l-body"></tbody>
             </table>
           </div>
           <p class="muted small" id="l-count"></p>
+        </div>
+      </div>
+
+      <!-- Küchenplanung -->
+      <div class="tab-panel" id="tab-kitchen" hidden>
+        <div class="card controls k-controls">
+          <button type="button" class="icon-btn" id="k-prev" aria-label="Vorheriger Tag">‹</button>
+          <input type="date" id="k-date" aria-label="Datum">
+          <button type="button" class="icon-btn" id="k-next" aria-label="Nächster Tag">›</button>
+          <button type="button" class="btn ghost" id="k-today">Heute</button>
+          <div class="segmented" id="k-kind" aria-label="Anzeigen">
+            <button type="button" data-kind="food" class="active">🍽 Speisen</button>
+            <button type="button" data-kind="drink">🥤 Getränke</button>
+            <button type="button" data-kind="all">Alles</button>
+          </div>
+          <span class="grow"></span>
+          <button type="button" class="btn ghost" id="k-print">🖨 Drucken</button>
+        </div>
+        <div class="kitchen-layout">
+          <div class="card k-cal-card"><h3>Kalender</h3><div id="k-cal" class="cal"></div></div>
+          <div class="card">
+            <h3>Vorbereitungsliste · <span id="k-title"></span></h3>
+            <p class="muted small" id="k-summary"></p>
+            <div id="k-prep"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Zeitplan – fertig zur Ankunft der Gäste</h3>
+          <div id="k-timeline"></div>
+        </div>
+      </div>
+
+      <!-- Speisekarte -->
+      <div class="tab-panel" id="tab-menu" hidden>
+        <div class="tables-layout menu-admin">
+          <div class="card">
+            <div class="ed-toolbar">
+              <h3 class="grow">Speisekarte</h3>
+              <span class="ed-status" id="mn-status"></span>
+              <button type="button" class="btn ghost" id="mn-discard" disabled>Verwerfen</button>
+              <button type="button" class="btn primary" id="mn-save" disabled title="Strg+S">Speichern</button>
+            </div>
+            <div class="ed-toolbar">
+              <input type="search" id="mn-q" class="grow" placeholder="Gericht oder Getränk suchen …" aria-label="Suchen">
+              <button type="button" class="btn ghost" id="mn-add-cat">+ Kategorie</button>
+            </div>
+            <div id="mn-list" class="mn-list"></div>
+          </div>
+          <aside class="card ed-panel" id="mn-panel"></aside>
         </div>
       </div>
 
@@ -177,6 +228,7 @@
           <label>Nachname<input name="lastName" required></label>
         </div>
         <label>E-Mail<input type="email" name="email" required></label>
+        <div id="e-order"></div>
         <div class="form-error" id="e-error" hidden></div>
         <div class="form-actions">
           <button type="button" class="btn danger" id="e-delete">Löschen</button>
