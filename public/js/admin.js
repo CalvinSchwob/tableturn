@@ -3,7 +3,7 @@ import { createEditor } from './editor.js';
 import { createDesignEditor } from './design.js';
 import { createMenuEditor } from './menu-admin.js';
 import { createKitchen } from './kitchen.js';
-import { formatPrice, orderCount, orderSummary, orderListHtml, orderBreakdown } from './menu.js';
+import { formatPrice, orderCount, orderSummary, orderListHtml, orderBreakdown, offerStatus } from './menu.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -247,9 +247,62 @@ function openEdit(booking, defaults = {}) {
         <div class="cart-total"><span>${orderBreakdown(booking.order)} · zahlbar vor Ort</span><b>${formatPrice(booking.order.total)}</b></div>
       </div>`
     : '';
+  if (!booking) {
+    // Neue Buchung (z. B. telefonisch): Vorbestellung direkt miterfassen
+    S.newOrder = { items: new Map(), note: '', menu: null };
+    call('/api/menu')
+      .then(({ menu }) => {
+        if (S.editing || $('#edit-modal').hidden) return;
+        S.newOrder.menu = menu;
+        renderNewOrder();
+      })
+      .catch(() => ($('#e-order').innerHTML = '<p class="muted small">Speisekarte konnte nicht geladen werden.</p>'));
+  }
   showEditError('');
   $('#edit-modal').hidden = false;
   (booking ? eForm.start : eForm.firstName).focus();
+}
+
+/** Bestellformular für neue Buchungen. Admins dürfen auch außerhalb der Angebotszeit eintragen – Hinweis statt Sperre. */
+function renderNewOrder() {
+  const { menu, items, note } = S.newOrder;
+  if (!menu?.items.length) return ($('#e-order').innerHTML = '');
+  const hint = (it) => (it.soldOut ? 'ausverkauft' : offerStatus(it, eForm.date.value, eForm.start.value).ok ? '' : `nicht im Angebot zu dieser Zeit`);
+  const lines = [...items].map(([id, qty]) => {
+    const it = menu.items.find((i) => i.id === id);
+    return { id, name: it.name, price: it.price, qty, kind: menu.categories.find((c) => c.id === it.categoryId)?.kind, warn: hint(it) };
+  });
+  const total = lines.reduce((sum, l) => sum + l.price * l.qty, 0);
+  const order = { items: lines };
+  $('#e-order').innerHTML = `<div class="e-order">
+      <div class="cart-head"><b>🍽 Vorbestellung</b><span class="muted small">optional · fertig zur Ankunft</span></div>
+      <div class="ed-toolbar">
+        <select id="e-dish" class="grow" aria-label="Gericht oder Getränk">
+          <option value="">Gericht oder Getränk wählen …</option>
+          ${menu.categories
+            .map((c) => {
+              const opts = menu.items.filter((i) => i.categoryId === c.id);
+              return opts.length
+                ? `<optgroup label="${esc(c.name)}">${opts.map((i) => `<option value="${esc(i.id)}">${esc(i.name)} – ${formatPrice(i.price)}${hint(i) ? ` (${hint(i)})` : ''}</option>`).join('')}</optgroup>`
+                : '';
+            })
+            .join('')}
+        </select>
+        <button type="button" class="btn ghost small" data-order="add">Hinzufügen</button>
+      </div>
+      ${lines.length
+        ? `${orderListHtml(lines, (l) => `<span class="qty mini"><button type="button" data-order="dec" data-id="${esc(l.id)}" aria-label="${esc(l.name)}: eins weniger">−</button><b>${l.qty}</b><button type="button" data-order="inc" data-id="${esc(l.id)}" aria-label="${esc(l.name)}: eins mehr">+</button></span>`)}
+          <div class="cart-total"><span>${orderBreakdown(order)} · zahlbar vor Ort</span><b>${formatPrice(total)}</b></div>`
+        : ''}
+      <label>Anmerkungen zur Bestellung<textarea id="e-order-note" rows="2" maxlength="300" placeholder="z. B. ohne Zwiebeln, Steak medium">${esc(note)}</textarea></label>
+    </div>`;
+}
+
+function changeNewOrder(id, delta) {
+  const qty = Math.max(0, Math.min(50, (S.newOrder.items.get(id) || 0) + delta));
+  if (qty) S.newOrder.items.set(id, qty);
+  else S.newOrder.items.delete(id);
+  renderNewOrder();
 }
 
 function closeEdit() {
@@ -342,6 +395,9 @@ function bindEvents() {
     showEditError('');
     const fd = Object.fromEntries(new FormData(eForm));
     const body = { ...fd, guests: Number(fd.guests) };
+    if (!S.editing && S.newOrder && (S.newOrder.items.size || S.newOrder.note.trim())) {
+      body.order = { items: [...S.newOrder.items].map(([itemId, qty]) => ({ itemId, qty })), note: S.newOrder.note };
+    }
     try {
       if (S.editing) await call(`/api/admin/bookings/${S.editing.id}`, { method: 'PUT', body });
       else await call('/api/admin/bookings', { method: 'POST', body });
@@ -351,6 +407,23 @@ function bindEvents() {
     } catch (err) {
       showEditError(err.message);
     }
+  });
+  $('#e-order').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-order]');
+    if (!btn || S.editing) return;
+    if (btn.dataset.order === 'add') {
+      const id = $('#e-dish').value;
+      if (!id) return $('#e-dish').focus();
+      changeNewOrder(id, 1);
+      $('#e-dish').focus();
+    } else changeNewOrder(btn.dataset.id, btn.dataset.order === 'inc' ? 1 : -1);
+  });
+  $('#e-order').addEventListener('input', (e) => {
+    if (e.target.id === 'e-order-note') S.newOrder.note = e.target.value;
+  });
+  // Hinweise „nicht im Angebot“ an Datum/Uhrzeit anpassen
+  eForm.addEventListener('change', (e) => {
+    if (!S.editing && S.newOrder?.menu && (e.target === eForm.date || e.target === eForm.start)) renderNewOrder();
   });
   $('#e-delete').addEventListener('click', async () => {
     const b = S.editing;
