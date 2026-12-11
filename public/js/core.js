@@ -11,6 +11,7 @@ export const CONFIG = {
   maxDaysAhead: 180,
 };
 
+import { normalizeTheme } from './theme.js';
 import { TABLE_SHAPES, POLY_ELEMENT_TYPES, SHAPE_LIMITS, normalizeTableShape, validatePoints } from './shapes.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -397,6 +398,15 @@ function validateFloor(input, ids) {
   return { id: input.id, name, width, height, elements };
 }
 
+/** Gespeichertes Design (fehlende Werte mit Standard ergänzt; ungültige Altdaten -> Standard). */
+function currentTheme(db) {
+  try {
+    return normalizeTheme(db.theme || {});
+  } catch {
+    return normalizeTheme({});
+  }
+}
+
 // Öffentliche Sicht auf eine Buchung: nur Zeiten, keine personenbezogenen Daten
 const publicSlot = (b) => ({ start: b.start, end: b.end });
 
@@ -428,7 +438,12 @@ function route(db, { method, path: p, query: q, body = {}, token }, auth) {
 
   // ---- öffentlich
   if (method === 'GET' && p === '/api/config') {
-    return ok({ ...CONFIG, serverTime: new Date().toISOString() });
+    return ok({ ...CONFIG, restaurant: currentTheme(db).brand.name, serverTime: new Date().toISOString() });
+  }
+
+  // Design des Buchungs-Plugins (Farben, Logo, Texte) – öffentlich, enthält keine personenbezogenen Daten
+  if (method === 'GET' && p === '/api/theme') {
+    return ok({ theme: currentTheme(db) });
   }
 
   if (method === 'GET' && p === '/api/tables') {
@@ -518,6 +533,17 @@ function route(db, { method, path: p, query: q, body = {}, token }, auth) {
     }
 
     // Kompletten Grundriss (alle Stockwerke + Tische) in einem Schritt speichern
+    if (method === 'PUT' && p === '/api/admin/theme') {
+      let theme;
+      try {
+        theme = normalizeTheme(body.theme);
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+      db.theme = theme;
+      return ok({ theme }, 200, true);
+    }
+
     if (method === 'PUT' && p === '/api/admin/floorplan') {
       if (!Array.isArray(body.floors) || !body.floors.length || body.floors.length > LAYOUT_LIMITS.maxFloors) {
         throw new HttpError(400, `Es muss mindestens ein Stockwerk geben (max. ${LAYOUT_LIMITS.maxFloors}).`);

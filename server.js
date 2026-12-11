@@ -89,7 +89,7 @@ function readBody(req) {
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > 100_000) {
+      if (size > 400_000) { // genug für ein Logo im Design-Editor
         reject(new core.HttpError(413, 'Anfrage zu groß.'));
         req.destroy();
       } else chunks.push(c);
