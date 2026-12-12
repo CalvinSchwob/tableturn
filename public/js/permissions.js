@@ -1,3 +1,4 @@
+// @ts-check
 // Rechte für Mitarbeiter-Konten der Restaurants – ein Katalog für Server (core.js) und Rollen-Editor (team-admin.js).
 // Rollen bündeln Rechte, ein Konto kann mehrere Rollen haben (Rechte = Vereinigung).
 // Der Hauptzugang „admin“ (Restaurant-Passwort) und der Support-Zugriff von tableturn haben immer alle Rechte.

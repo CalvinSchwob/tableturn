@@ -281,7 +281,6 @@ function renderModal() {
 // ------------------------------------------------------------ Speisekarte & Vorbestellung
 
 const itemById = (id) => menu.data.items.find((i) => i.id === id);
-const catById = (id) => menu.data.categories.find((c) => c.id === id);
 const offerNow = (item) => offerStatus(item, modal.date, form.start.value);
 
 function renderMenuFilters() {

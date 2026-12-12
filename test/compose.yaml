@@ -1,0 +1,14 @@
+# Wegwerf-Datenbank für `npm run test:int`. Daten liegen nur im Arbeitsspeicher.
+services:
+  mysql:
+    image: mysql:8.4@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378
+    environment:
+      MYSQL_ROOT_PASSWORD: # zufällig je Lauf, aus test/mysql-container.mjs
+      MYSQL_DATABASE: tableturn
+    ports: ['127.0.0.1::3306'] # freier Port, nur lokal erreichbar
+    tmpfs: ['/var/lib/mysql']
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h127.0.0.1', '--silent']
+      interval: 1s
+      timeout: 5s
+      retries: 90

@@ -108,11 +108,19 @@ Das Vorgehen wird über GitHub-Projects getrackt sowie hier einmal als Tabelle m
 Testweise Web-App zur Tischreservierung im Stil einer Airline-Sitzplatzbuchung. Node.js-Server mit einer MySQL-Datenbank für alle Firmen; die Webseiten lesen und schreiben nur über die API. Aufbau, Netzdiagramm, Datenmodell und Plugin-Schnittstellen: [docs/architektur.md](docs/architektur.md).
 
 ```bash
-npm install          # einmalig (MySQL-Treiber mysql2)
+npm ci               # einmalig, nach jedem Update erneut (Node-Version: .node-version)
 npm start            # startet http://localhost:3000
 npm run reset        # Datenbank mit Demo-Daten neu erzeugen
-npm test             # Vertragstest der Speicher-Schicht (JSON und, falls MYSQL_URL gesetzt, MySQL)
+npm test             # schnelle Tests ohne Datenbank
+npm run check        # alles, was auch im Pull Request geprüft wird: Sicherheitslücken, Lint, Typen, Tests, toter Code
+npm run check:voll   # zusätzlich Vertragstest gegen MySQL (braucht Docker, startet eine Wegwerf-Datenbank)
 ```
+
+Jeder Pull Request durchläuft dieselben Prüfungen ([ci.yml](.github/workflows/ci.yml)); die Demo auf GitHub Pages wird erst danach veröffentlicht.
+
+- **Typprüfung**: Dateien mit `// @ts-check` in der ersten Zeile werden streng geprüft, die übrigen kommen nach und nach dazu.
+- **Testabdeckung**: Sie darf nicht sinken. Steigt sie, hebt `npm test` die Schwellen in `vitest.config.mjs` an; die Änderung gehört in den Commit.
+- **Altbestand im Linter**: `eslint-suppressions.json` führt die vorhandenen `confirm`- und `prompt`-Aufrufe, neue werden gemeldet. Nach dem Ersetzen: `npx eslint . --prune-suppressions`.
 
 - **Datenbank**: `MYSQL_URL=mysql://user:passwort@host:3306/tableturn` in der Datei `.env` (wird nicht eingecheckt). Beim Start wird das Schema angelegt ([db/schema.sql](db/schema.sql)); ist die Datenbank leer, werden die Daten aus `data/db.json` übernommen oder Demo-Daten angelegt.
 - Schema-Änderungen kommen als Migration in `db/migrations/` und werden beim Start automatisch ausgeführt – vorhandene Daten bleiben erhalten. `npm run reset` dagegen löscht alle Daten.
@@ -189,7 +197,7 @@ npm test             # Vertragstest der Speicher-Schicht (JSON und, falls MYSQL_
 
 GitHub Pages kann keinen Node-Server ausführen. Die App erkennt das automatisch und läuft dort im **Demo-Modus**: dieselbe Logik (`public/js/core.js`) läuft im Browser, Daten werden im `localStorage` gespeichert. Gast- und Admin-Ansicht teilen sich die Daten daher nur im selben Browser. Ein gelber Hinweisbalken zeigt den Modus an und erlaubt das Zurücksetzen der Demo-Daten.
 
-Einrichtung (einmalig): **Settings → Pages → Build and deployment → Source: „GitHub Actions“**. Danach veröffentlicht der Workflow `.github/workflows/pages.yml` bei jedem Push auf `main` den Ordner `public/`.
+Einrichtung (einmalig): **Settings → Pages → Build and deployment → Source: „GitHub Actions“**. Danach veröffentlicht der Workflow `.github/workflows/ci.yml` bei jedem Push auf `main` den Ordner `public/`, sobald alle Prüfungen grün sind.
 
 - Buchungsansicht: `https://<user>.github.io/tableturn/`
 - Admin-Tool: `https://<user>.github.io/tableturn/admin.html` (Demo-Passwort `admin`)

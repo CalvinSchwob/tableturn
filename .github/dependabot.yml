@@ -1,0 +1,41 @@
+# Wöchentliche Update-Vorschläge als Pull Request, frühestens 7 Tage nach der Veröffentlichung einer Version.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      # Beide verlangen voneinander exakt dieselbe Version.
+      vitest:
+        patterns: [vitest, '@vitest/*']
+      eslint:
+        patterns: [eslint, '@eslint/*', typescript-eslint, globals]
+    ignore:
+      # typescript-eslint 8 verlangt TypeScript unter 6.1.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      # Folgt der Node-Version in .node-version.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+  # MySQL-Image der Integrationstests
+  - package-ecosystem: docker-compose
+    directory: /test
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    ignore:
+      - dependency-name: mysql
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']

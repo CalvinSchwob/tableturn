@@ -1,5 +1,5 @@
-// QR-Code: erzeugen (public/js/qr.js) → lesen mit jsQR (wie der Scanner ohne BarcodeDetector). Aufruf: node --test db/qr.test.mjs
-import test from 'node:test';
+// QR-Code: erzeugen (public/js/qr.js) → lesen mit jsQR (wie der Scanner ohne BarcodeDetector). Aufruf: npm test
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { qrMatrix } from '../public/js/qr.js';
 
@@ -31,6 +31,6 @@ test('QR: Größe nach Textlänge, zu lang → Fehler', () => {
 test('QR: mit jsQR lesbar', () => {
   for (const text of ['TT-ABC234', 'TT-ZZZZZZ', 'TT-2Q95MN', 'Buchung äöü €', 'x'.repeat(20), 'https://example.org/' + 'a'.repeat(22)]) {
     const { data, width, height } = image(qrMatrix(text), 4, 30);
-    assert.equal(self.jsQR(data, width, height)?.data, text, text);
+    assert.equal(globalThis.jsQR(data, width, height)?.data, text, text);
   }
 });

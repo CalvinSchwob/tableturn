@@ -7,13 +7,31 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "reset": "node --env-file-if-exists=.env server.js --reset",
-    "test": "node --env-file-if-exists=.env --test db/*.test.mjs"
+    "test": "vitest run",
+    "test:int": "vitest run --config vitest.int.config.mjs",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc -p .",
+    "deadcode": "knip",
+    "luecken:pruefen": "npm audit --audit-level=moderate",
+    "check": "npm run luecken:pruefen && npm run lint && npm run typecheck && npm test && npm run deadcode",
+    "check:voll": "npm run check && npm run test:int"
   },
   "engines": {
-    "node": ">=22.9"
+    "node": ">=26.13.1 <27"
   },
   "license": "UNLICENSED",
   "dependencies": {
     "mysql2": "^3.26.6"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.11",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.16.0",
+    "globals": "17.15.0",
+    "knip": "6.51.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
   }
 }

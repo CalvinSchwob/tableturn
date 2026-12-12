@@ -273,7 +273,6 @@ export function seedMenu(today, tomorrow) {
     tags: [],
     kcal: null,
     soldOut: false,
-    offer: { days: [], from: '', to: '', dateFrom: '', dateTo: '' },
     ...extra,
     offer: { days: [], from: '', to: '', dateFrom: '', dateTo: '', ...extra.offer },
   });
