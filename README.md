@@ -114,12 +114,15 @@ npm run reset        # Datenbank mit Demo-Daten neu erzeugen
 npm test             # schnelle Tests ohne Datenbank
 npm run check        # alles, was auch im Pull Request geprüft wird: Sicherheitslücken, Lint, Typen, Tests, toter Code
 npm run check:voll   # zusätzlich Vertragstest gegen MySQL (braucht Docker, startet eine Wegwerf-Datenbank)
+npm run security     # Zugangsdaten im Code, Workflows, Pakete und unsichere Muster (braucht Docker)
+npm run hooks        # einmalig: prüft ab dann jeden Commit auf Lint-Fehler und Zugangsdaten (braucht Docker)
 ```
 
 Jeder Pull Request durchläuft dieselben Prüfungen ([ci.yml](.github/workflows/ci.yml)); die Demo auf GitHub Pages wird erst danach veröffentlicht.
 
 - **Typprüfung**: Dateien mit `// @ts-check` in der ersten Zeile werden streng geprüft, die übrigen kommen nach und nach dazu.
 - **Testabdeckung**: Sie darf nicht sinken. Steigt sie, hebt `npm test` die Schwellen in `vitest.config.mjs` an; die Änderung gehört in den Commit.
+- **Fehlalarm der Sicherheitsprüfung**: Codestellen mit Begründung und `// nosemgrep: <regel>` direkt darüber ausnehmen, Platzhalter in `.betterleaks.toml`. Echte Zugangsdaten, die schon gepusht sind, sofort austauschen.
 - **Altbestand im Linter**: `eslint-suppressions.json` führt die vorhandenen `confirm`- und `prompt`-Aufrufe, neue werden gemeldet. Nach dem Ersetzen: `npx eslint . --prune-suppressions`.
 
 - **Datenbank**: `MYSQL_URL=mysql://user:passwort@host:3306/tableturn` in der Datei `.env` (wird nicht eingecheckt). Beim Start wird das Schema angelegt ([db/schema.sql](db/schema.sql)); ist die Datenbank leer, werden die Daten aus `data/db.json` übernommen oder Demo-Daten angelegt.

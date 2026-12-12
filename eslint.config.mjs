@@ -6,7 +6,7 @@ import { readFileSync, globSync } from 'node:fs';
 import tseslint from 'typescript-eslint';
 
 // Dateien mit `// @ts-check` bekommen zusätzlich die typgestützten Regeln.
-const typed = globSync(['*.mjs', '*.js', 'db/*.{js,mjs}', 'test/*.mjs', 'public/js/*.js']).filter((f) => readFileSync(f, 'utf8').startsWith('// @ts-check'));
+const typed = globSync(['*.mjs', '*.js', 'db/*.{js,mjs}', 'test/*.mjs', 'scripts/**/*.mjs', 'public/js/*.js']).filter((f) => readFileSync(f, 'utf8').startsWith('// @ts-check'));
 
 export default defineConfig(
   globalIgnores(['public/js/vendor/**', 'coverage/**', 'data/**']),
@@ -28,7 +28,7 @@ export default defineConfig(
     },
   },
   { files: ['server.js', 'wallet.js', 'db/**/*.js'], languageOptions: { sourceType: 'commonjs', globals: globals.node } },
-  { files: ['*.mjs', 'db/**/*.mjs', 'test/**/*.mjs'], languageOptions: { globals: globals.node } },
+  { files: ['*.mjs', 'db/**/*.mjs', 'test/**/*.mjs', 'scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
   { files: ['public/js/**'], languageOptions: { globals: globals.browser } },
   // Die Prüfung der Zugangsdaten sucht absichtlich nach Steuerzeichen.
   { files: ['db/tenant-db.js'], rules: { 'no-control-regex': 'off' } },

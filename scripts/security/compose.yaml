@@ -1,0 +1,51 @@
+# Scanner für `npm run security` (scripts/security/run.mjs). Jedes Image ist auf Version und Digest festgelegt,
+# Dependabot hebt beide an. /src ist eine Kopie der versionierten Dateien, nur lesend und ohne .env.
+name: tableturn-security
+
+x-scanner: &scanner
+  security_opt: ['no-new-privileges:true']
+  volumes: ['${SCAN_SRC:?}:/src:ro']
+  working_dir: /src
+
+services:
+  # Zugangsdaten und Schlüssel
+  betterleaks:
+    <<: *scanner
+    image: ghcr.io/betterleaks/betterleaks:v1.10.1@sha256:f345c1ac502abc51ec334c3d815ad18a79fb1509555fc4496b2cb88e760681b3
+    network_mode: none
+
+  # Sicherheit der GitHub-Workflows und von Dependabot
+  zizmor:
+    <<: *scanner
+    image: ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
+    network_mode: none
+
+  # Syntax der GitHub-Workflows
+  actionlint:
+    <<: *scanner
+    image: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+    network_mode: none
+
+  # Bekannte Lücken in Paketen; sendet nur Paketnamen und Versionen an api.osv.dev
+  osv-scanner:
+    <<: *scanner
+    image: ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
+
+  # Lücken und unsichere Konfiguration; lädt nur seine Datenbank, ohne Nutzungsdaten
+  trivy:
+    <<: *scanner
+    image: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    volumes: ['${SCAN_SRC:?}:/src:ro', 'trivy-cache:/root/.cache/trivy']
+    environment:
+      TRIVY_DISABLE_TELEMETRY: 'true'
+      TRIVY_SKIP_VERSION_CHECK: 'true'
+
+  # Unsichere Muster im eigenen Code; lädt nur die Regeln, ohne Nutzungsdaten
+  semgrep:
+    <<: *scanner
+    image: semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062
+    environment:
+      SEMGREP_SEND_METRICS: 'off'
+
+volumes:
+  trivy-cache:

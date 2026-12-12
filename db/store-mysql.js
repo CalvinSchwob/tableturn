@@ -64,6 +64,8 @@ async function createMysqlStore(url, options = {}) {
       conn.release();
     }
   }
+  // Aufrufer übergeben festes SQL, Werte nur über params
+  // nosemgrep: javascript.lang.security.audit.sqli.node-mysql-sqli.node-mysql-sqli
   const rows = async (db, sql, params) => (await db.query(sql, params))[0];
 
   // -------------------------------------------------------------- Einstellungen
@@ -406,6 +408,8 @@ async function createMysqlStore(url, options = {}) {
       const conn = await mysql.createConnection({ uri: url, multipleStatements: true, ...options });
       try {
         const tables = (await conn.query('SELECT table_name AS t FROM information_schema.tables WHERE table_schema = DATABASE()'))[0].map((r) => r.t);
+        // Tabellennamen kommen aus information_schema, nicht von außen
+        // nosemgrep: javascript.lang.security.audit.sqli.node-mysql-sqli.node-mysql-sqli
         if (tables.length) await conn.query(`SET FOREIGN_KEY_CHECKS = 0; DROP TABLE ${tables.map((t) => `\`${t}\``).join(', ')}; SET FOREIGN_KEY_CHECKS = 1;`);
       } finally {
         await conn.end();

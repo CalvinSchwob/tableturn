@@ -1,0 +1,20 @@
+# Standardregeln plus Ausnahmen für Platzhalter und Demo-Passwörter. Jede Ausnahme gilt nur für genau diesen Wert in
+# genau diesen Dateien. Echte Zugangsdaten gehören in .env und nie hierher.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Platzhalter in der Beispiel-Adresse der Datenbank"
+targetRules = ["generic-credential-uri"]
+condition = "AND"
+paths = ['''(^|/)README\.md$''', '''(^|/)server\.js$''']
+regexTarget = "secret"
+regexes = ['''^passwort$''', '''^pass$''']
+
+[[allowlists]]
+description = "Öffentliche Passwörter des Demo-Modus, dokumentiert in der README"
+targetRules = ["generic-password"]
+condition = "AND"
+paths = ['''(^|/)public/js/mock\.js$''', '''(^|/)db/store\.test\.mjs$''']
+regexTarget = "secret"
+regexes = ['''^admin$''', '''^platform$''']

@@ -28,9 +28,9 @@ updates:
     cooldown:
       default-days: 7
       semver-major-days: 14
-  # MySQL-Image der Integrationstests
+  # MySQL-Image der Integrationstests und Scanner der Sicherheitsprüfung
   - package-ecosystem: docker-compose
-    directory: /test
+    directories: [/test, /scripts/security]
     schedule:
       interval: weekly
     cooldown:

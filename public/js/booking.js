@@ -911,5 +911,7 @@ async function init() {
 
 init().catch((err) => {
   document.documentElement.classList.remove('theme-loading');
+  // Die Meldung ist mit esc() maskiert
+  // nosemgrep: typescript.react.security.audit.react-unsanitized-method.react-unsanitized-method
   document.querySelector('main').insertAdjacentHTML('afterbegin', `<div class="card form-error">Fehler beim Laden: ${esc(err.message)}</div>`);
 });

@@ -15,7 +15,7 @@ export default defineConfig({
       include: ['server.js', 'wallet.js', 'db/*.js', 'public/js/*.js'],
       reporter: ['text-summary', 'html'],
       // Die Abdeckung darf nicht sinken. Steigt sie, hebt ein lokaler Lauf die Werte an (auf ganze Prozent abgerundet).
-      thresholds: { lines: 9, functions: 10, branches: 5, statements: 9, autoUpdate: (neu) => Math.floor(neu) },
+      thresholds: { lines: 10, functions: 10, branches: 6, statements: 9, autoUpdate: (neu) => Math.floor(neu) },
     },
   },
 });

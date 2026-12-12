@@ -49,9 +49,26 @@ jobs:
       - run: npm ci --no-fund
       - run: npm run test:int
 
+  # Geheimnisse, Workflows, Pakete und eigener Code (scripts/security/run.mjs), wie lokal mit `npm run security`.
+  security:
+    name: Sicherheitsprüfung
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # die ganze Historie auf Geheimnisse prüfen
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci --no-fund
+      - run: npm run security
+
   pages:
     name: Demo veröffentlichen
-    needs: [check, mysql]
+    needs: [check, mysql, security]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
