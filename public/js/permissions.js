@@ -33,7 +33,10 @@ export const PERMISSION_GROUPS = [
   },
   {
     name: 'Verwaltung',
-    items: [['team.manage', 'Mitarbeiter und Rollen verwalten', 'nur Rechte, die das eigene Konto selbst hat']],
+    items: [
+      ['team.manage', 'Mitarbeiter und Rollen verwalten', 'nur Rechte, die das eigene Konto selbst hat'],
+      ['log.view', 'Protokoll ansehen', 'wer wann was geändert hat, inkl. Buchungen und Stornierungen'],
+    ],
   },
 ];
 
@@ -58,4 +61,5 @@ export const TAB_PERMISSIONS = {
   design: ['design.edit'],
   settings: ['settings.edit', 'database.manage'],
   team: ['team.manage'],
+  log: ['log.view'],
 };

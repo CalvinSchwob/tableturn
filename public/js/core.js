@@ -402,8 +402,15 @@ const ADMIN_ROUTES = [
   [/^(GET|PUT|DELETE) \/api\/admin\/metafields(\/\d+)?$/, ['integrations.manage']],
   [/^GET \/api\/admin\/events$/, ['integrations.manage']],
   [/^(GET|POST|PUT|DELETE) \/api\/admin\/team(\/[\w/-]+)?$/, ['team.manage']],
+  [/^GET \/api\/admin\/log$/, ['log.view']],
 ];
 const routePermissions = (method, p) => ADMIN_ROUTES.find(([re]) => re.test(`${method} ${p}`))?.[1] || null;
+
+/** Protokoll: wer handelt – Benutzername, Anzeigename und Rollen zum Zeitpunkt der Aktion. */
+function whoOf(staff, roles, support) {
+  if (staff) return { user: staff.username, name: staff.name, roles: roles.filter((r) => staff.roleIds.includes(r.id)).map((r) => r.name) };
+  return support ? { user: 'support', name: 'tableturn-Support', roles: [] } : { user: OWNER_USERNAME, name: 'Hauptzugang', roles: ['Hauptzugang'] };
+}
 
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{0,38}[a-z0-9]$/;
 const PERMISSION_LABELS = Object.fromEntries(PERMISSION_GROUPS.flatMap((g) => g.items.map(([k, label]) => [k, label])));
@@ -643,6 +650,12 @@ function currentTheme(raw) {
   }
 }
 
+// Buchung im Protokoll: ohne E-Mail/Telefon, Tischname mitgespeichert (Tische können später gelöscht werden)
+const bookingLog = (b, tables) => ({
+  code: b.code, name: `${b.firstName} ${b.lastName}`, date: b.date, start: b.start, end: b.end,
+  tableId: b.tableId, table: tables.find((t) => t.id === b.tableId)?.name || '', guests: b.guests, orderTotal: b.order?.total ?? 0,
+});
+
 // Öffentliche Sicht auf eine Buchung: nur Zeiten, keine personenbezogenen Daten
 const publicSlot = (b) => ({ start: b.start, end: b.end });
 
@@ -704,12 +717,12 @@ const ok = (data, status = 200) => ({ status, data });
 const NO_DB_SERVER = 'Datenbank-Server lassen sich nur im Server-Betrieb mit MySQL ändern (nicht im Demo-Modus oder mit JSON-Datei).';
 
 /** GET/PUT/DELETE auf die Datenbank einer Firma (Restaurant-Admin und Plattform). body = { host, port, user, password, database } */
-async function tenantDatabaseRoute(store, tid, method, body, actor) {
+async function tenantDatabaseRoute(store, tid, method, body, actor, who = null) {
   if (method === 'GET') return ok({ database: store.databaseInfo ? await store.databaseInfo(tid) : null });
   if (!store.moveTenant) throw new HttpError(400, NO_DB_SERVER);
   if (method !== 'PUT' && method !== 'DELETE') throw new HttpError(405, 'Methode nicht erlaubt.');
   const database = await store.moveTenant(tid, method === 'PUT' ? body : null);
-  await store.addEvent(tid, { topic: 'tenant/database_update', subjectType: 'tenant', subjectId: tid, actor, payload: { own: database.own, host: database.server?.host || null } });
+  await store.addEvent(tid, { topic: 'tenant/database_update', subjectType: 'tenant', subjectId: tid, actor, who, payload: { own: database.own, host: database.server?.host || null } });
   return ok({ database });
 }
 
@@ -734,7 +747,9 @@ async function tenantRoute(store, req, auth) {
   if (admin?.staffId && !staff?.active) admin = null; // gelöscht oder deaktiviert: Sitzung gilt nicht mehr
   const support = admin?.via === 'platform';
   // Rechte bei jeder Anfrage neu aus den Rollen – Änderungen an Rollen wirken sofort
-  const perms = !admin ? new Set() : staff ? staffPermissions(staff, await store.listRoles(tenant.id)) : new Set(PERMISSIONS);
+  const roles = staff ? await store.listRoles(tenant.id) : [];
+  const perms = !admin ? new Set() : staff ? staffPermissions(staff, roles) : new Set(PERMISSIONS);
+  const who = admin ? whoOf(staff, roles, support) : null;
   const mustChange = support ? false : staff ? staff.mustChangePassword : !!tenant.mustChangePassword;
 
   if (tenant.status === 'suspended' && !support) {
@@ -752,6 +767,7 @@ async function tenantRoute(store, req, auth) {
     const password = String(body.password || '');
     if (!username || username === OWNER_USERNAME) {
       if (!auth.verifyPassword(password, tenant.passwordHash)) throw new HttpError(401, username ? 'Benutzername oder Passwort ist falsch.' : 'Falsches Passwort.');
+      await store.addEvent(tenant.id, { topic: 'auth/login', subjectType: 'tenant', subjectId: tenant.id, actor: 'admin', who: whoOf(null) });
       return ok({ token: await newSession(store, { role: 'tenant', tenantId: tenant.id }), mustChangePassword: !!tenant.mustChangePassword });
     }
     const acc = await store.getStaff(tenant.id, { username });
@@ -759,6 +775,7 @@ async function tenantRoute(store, req, auth) {
     if (!auth.verifyPassword(password, acc ? acc.passwordHash : tenant.passwordHash) || !acc) throw new HttpError(401, 'Benutzername oder Passwort ist falsch.');
     if (!acc.active) throw new HttpError(403, 'Dieses Konto ist deaktiviert. Bitte wenden Sie sich an Ihre Restaurantleitung.');
     await store.saveStaff(tenant.id, { ...acc, lastLoginAt: new Date().toISOString() });
+    await store.addEvent(tenant.id, { topic: 'auth/login', subjectType: 'staff', subjectId: acc.id, actor: 'admin', who: whoOf(acc, await store.listRoles(tenant.id)) });
     return ok({ token: await newSession(store, { role: 'tenant', tenantId: tenant.id, staffId: acc.id }), mustChangePassword: acc.mustChangePassword });
   }
 
@@ -779,7 +796,7 @@ async function tenantRoute(store, req, auth) {
       else await store.updateTenant(tenant.id, { passwordHash, mustChangePassword: false });
       // alle anderen Sitzungen dieses Zugangs beenden (z. B. falls das alte Passwort weitergegeben wurde)
       await store.revokeSessions(tenant.id, { includeSupport: false, staffId: staff ? staff.id : null });
-      await store.addEvent(tenant.id, { topic: 'tenant/password_changed', subjectType: staff ? 'staff' : 'tenant', subjectId: staff ? staff.id : tenant.id, actor: 'admin', payload: { username: staff ? staff.username : OWNER_USERNAME } });
+      await store.addEvent(tenant.id, { topic: 'tenant/password_changed', subjectType: staff ? 'staff' : 'tenant', subjectId: staff ? staff.id : tenant.id, actor: 'admin', who, payload: { username: staff ? staff.username : OWNER_USERNAME } });
       return ok({ token: await newSession(store, { role: 'tenant', tenantId: tenant.id, staffId: staff?.id }) });
     }
 
@@ -789,8 +806,7 @@ async function tenantRoute(store, req, auth) {
     }
   }
 
-  const user = staff ? staff.username : support ? 'support' : OWNER_USERNAME;
-  return route(store, tenant, { ...req, isAdmin: !!admin, perms, staffId: staff?.id || null, user, customerId, actor: support ? 'support' : admin ? 'admin' : 'guest' }, auth);
+  return route(store, tenant, { ...req, isAdmin: !!admin, perms, staffId: staff?.id || null, who, customerId, actor: support ? 'support' : admin ? 'admin' : 'guest' }, auth);
 }
 
 /** Plattform-Verwaltung (tableturn als Anbieter): Firmen anlegen, sperren, Passwort zurücksetzen, Support-Zugriff. */
@@ -914,9 +930,9 @@ async function platformRoute(store, req, auth) {
  * Mitarbeiter-Konten und Rollen (Reiter „Team“, Recht team.manage).
  * Niemand vergibt oder entzieht Rechte, die er selbst nicht hat, und niemand ändert ein Konto mit mehr Rechten.
  */
-async function teamRoute(store, tid, { method, p, body, perms, staffId, user, actor }, auth) {
+async function teamRoute(store, tid, { method, p, body, perms, staffId, actor, who }, auth) {
   const roles = await store.listRoles(tid);
-  const event = (topic, subjectType, subjectId, payload) => store.addEvent(tid, { topic, subjectType, subjectId, actor, payload: { ...payload, by: user } });
+  const event = (topic, subjectType, subjectId, payload) => store.addEvent(tid, { topic, subjectType, subjectId, actor, who, payload });
   const permsOf = (roleIds) => roles.filter((r) => roleIds.includes(r.id)).flatMap((r) => r.permissions);
   const mayGrant = (keys) => {
     const missing = [...new Set(keys)].filter((k) => !perms.has(k));
@@ -1020,22 +1036,27 @@ async function teamRoute(store, tid, { method, p, body, perms, staffId, user, ac
 }
 
 /** Routen eines Restaurants. isAdmin = gültige Admin-Sitzung für genau diese Firma, actor = wer handelt (Protokoll). */
-async function route(store, tenant, { method, path: p, query: q, body = {}, token, isAdmin, perms = new Set(), staffId = null, user = '', customerId, actor }, auth) {
+async function route(store, tenant, { method, path: p, query: q, body = {}, token, isAdmin, perms = new Set(), staffId = null, who = null, customerId, actor }, auth) {
   const tid = tenant.id;
   let m;
-  const event = (topic, subjectType, subjectId, payload) => store.addEvent(tid, { topic, subjectType, subjectId, actor, payload });
+  const event = (topic, subjectType, subjectId, payload) => store.addEvent(tid, { topic, subjectType, subjectId, actor, who, payload });
   const settings = async () => safeSettings(await store.getSettings(tid));
   const plan = () => store.getFloorplan(tid);
   const bookingCtx = async () => ({ tables: (await plan()).tables, settings: await settings(), menu: () => store.getMenu(tid) });
   // Buchung speichern; der Speicher prüft Überschneidungen atomar
-  const saveBooking = async (booking, isNew, ctx) => {
+  const saveBooking = async (booking, isNew, ctx, old) => {
     if (!(await store.saveBooking(tid, booking, { isNew }))) {
       const table = ctx.tables.find((t) => t.id === booking.tableId);
       throw new HttpError(409, `Tisch ${table.name} ist in diesem Zeitraum bereits reserviert.`);
     }
     const saved = await store.getBooking(tid, booking.id);
-    // Protokoll ohne personenbezogene Daten
-    await event(isNew ? 'bookings/create' : 'bookings/update', 'booking', booking.id, { code: booking.code, date: booking.date, start: booking.start, end: booking.end, tableId: booking.tableId, guests: booking.guests, orderTotal: booking.order?.total ?? 0 });
+    // Protokoll: Name ja, Kontaktdaten nein; bei Änderungen die alten Werte unter before
+    const entry = bookingLog(booking, ctx.tables);
+    if (old) {
+      const prev = bookingLog(old, ctx.tables);
+      entry.before = Object.fromEntries(Object.keys(entry).filter((k) => prev[k] !== entry[k]).map((k) => [k, prev[k]]));
+    }
+    await event(isNew ? 'bookings/create' : 'bookings/update', 'booking', booking.id, entry);
     return saved;
   };
 
@@ -1170,7 +1191,7 @@ async function route(store, tenant, { method, path: p, query: q, body = {}, toke
     if (!need) throw new HttpError(404, 'Nicht gefunden.');
     if (!need.some((k) => perms.has(k))) throw new HttpError(403, 'Dafür fehlt Ihrem Konto die Berechtigung. Bitte wenden Sie sich an Ihre Restaurantleitung.');
 
-    if (p.startsWith('/api/admin/team')) return teamRoute(store, tid, { method, p, body, perms, staffId, user, actor }, auth);
+    if (p.startsWith('/api/admin/team')) return teamRoute(store, tid, { method, p, body, perms, staffId, actor, who }, auth);
 
     if (method === 'GET' && p === '/api/admin/bookings') {
       const from = q.get('from');
@@ -1197,11 +1218,11 @@ async function route(store, tenant, { method, path: p, query: q, body = {}, toke
       if (method === 'PUT') {
         const ctx = await bookingCtx();
         const booking = await buildBooking(ctx, body, existing, true);
-        return ok({ booking: await saveBooking(booking, false, ctx) });
+        return ok({ booking: await saveBooking(booking, false, ctx, existing) });
       }
       if (method === 'DELETE') {
         await store.deleteBooking(tid, existing.id);
-        await event('bookings/delete', 'booking', existing.id, { code: existing.code, date: existing.date });
+        await event('bookings/delete', 'booking', existing.id, bookingLog(existing, (await plan()).tables));
         return ok({ ok: true });
       }
     }
@@ -1219,7 +1240,7 @@ async function route(store, tenant, { method, path: p, query: q, body = {}, toke
     }
 
     // ---- Eigener Datenbank-Server des Restaurants (Reiter „Einstellungen“)
-    if (p === '/api/admin/database') return tenantDatabaseRoute(store, tid, method, body, actor);
+    if (p === '/api/admin/database') return tenantDatabaseRoute(store, tid, method, body, actor, who);
 
     if (method === 'PUT' && p === '/api/admin/settings') {
       let s;
@@ -1392,6 +1413,21 @@ async function route(store, tenant, { method, path: p, query: q, body = {}, toke
     if (method === 'DELETE' && (m = p.match(/^\/api\/admin\/metafields\/(\d+)$/))) {
       if (!(await store.deleteMetafield(tid, Number(m[1])))) throw new HttpError(404, 'Metafield nicht gefunden.');
       return ok({ ok: true });
+    }
+    // Protokoll im Admin-Tool: neueste zuerst, Filter nach Zeit, Benutzer, Rolle und Bereich; weiter blättern mit before=<id>
+    if (method === 'GET' && p === '/api/admin/log') {
+      const topic = q.get('topic') || undefined;
+      if (topic && !/^[a-z_]+\/[a-z_]*$/.test(topic)) throw new HttpError(400, 'Ungültiger Bereich.');
+      const time = (k) => {
+        const v = q.get(k);
+        if (v && Number.isNaN(Date.parse(v))) throw new HttpError(400, `Ungültiger Zeitpunkt: ${k}`);
+        return v ? new Date(v).toISOString() : undefined;
+      };
+      const opt = (k) => q.get(k) || undefined;
+      const limit = Math.min(200, Math.max(1, Number(q.get('limit')) || 50));
+      const events = await store.listEvents(tid, { desc: true, limit, before: Number(q.get('before')) || undefined, topic, from: time('from'), to: time('to'), actor: opt('actor'), user: opt('user'), role: opt('role') });
+      const users = (await store.listStaff(tid)).map((a) => ({ username: a.username, name: a.name }));
+      return ok({ events, users, roles: (await store.listRoles(tid)).map((r) => r.name) });
     }
     if (method === 'GET' && p === '/api/admin/events') {
       const since = Number(q.get('since')) || 0;

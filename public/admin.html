@@ -47,6 +47,7 @@
         <button type="button" class="tab" data-tab="design">Design <i class="dirty-dot" id="tab-design-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
         <button type="button" class="tab" data-tab="settings">Einstellungen <i class="dirty-dot" id="tab-settings-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
         <button type="button" class="tab" data-tab="team">Team</button>
+        <button type="button" class="tab" data-tab="log">Protokoll</button>
       </nav>
       <div class="card hint" id="no-access" hidden>Ihrem Konto ist noch keine Rolle mit Rechten zugewiesen. Bitte wenden Sie sich an Ihre Restaurantleitung.</div>
 
@@ -213,6 +214,51 @@
           <p class="muted small">Eine Rolle bündelt Rechte. Hat ein Konto mehrere Rollen, gelten alle ihre Rechte zusammen. Änderungen wirken sofort, auch bei angemeldeten Mitarbeitern.</p>
           <div class="table-wrap" id="team-roles"></div>
         </section>
+      </div>
+
+      <!-- Protokoll: wer hat wann was geändert (log-admin.js) -->
+      <div class="tab-panel" id="tab-log" hidden>
+        <div class="card controls">
+          <label>Von<input type="date" id="lg-from"></label>
+          <label>Bis<input type="date" id="lg-to"></label>
+          <label>Benutzer<select id="lg-user"><option value="">Alle</option></select></label>
+          <label>Rolle<select id="lg-role"><option value="">Alle</option></select></label>
+          <label>Bereich<select id="lg-topic">
+            <option value="">Alle</option>
+            <optgroup label="Buchungen">
+              <option value="bookings/">Alle Buchungen</option>
+              <option value="bookings/create">Neue Buchungen</option>
+              <option value="bookings/update">Änderungen</option>
+              <option value="bookings/delete">Stornierungen</option>
+            </optgroup>
+            <optgroup label="Verwaltung">
+              <option value="auth/">Anmeldungen</option>
+              <option value="team/">Team und Rollen</option>
+              <option value="tenant/">Zugang und Restaurant</option>
+            </optgroup>
+            <optgroup label="Einrichtung">
+              <option value="menu/">Speisekarte</option>
+              <option value="floorplan/">Grundriss</option>
+              <option value="tables/">Tische</option>
+              <option value="theme/">Design</option>
+              <option value="settings/">Einstellungen</option>
+            </optgroup>
+            <optgroup label="Gäste und Plugins">
+              <option value="accounts/">Gastkonten</option>
+              <option value="metafields/">Zusatzfelder (Plugins)</option>
+            </optgroup>
+          </select></label>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th>Zeitpunkt</th><th>Benutzer</th><th>Rollen</th><th>Aktion</th><th>Details</th></tr></thead>
+              <tbody id="lg-body"></tbody>
+            </table>
+          </div>
+          <p class="muted small" id="lg-count"></p>
+          <button type="button" class="btn ghost" id="lg-more" hidden>Ältere laden</button>
+        </div>
       </div>
 
       <!-- Grundriss-Editor -->

@@ -335,12 +335,26 @@ export function createMemoryStore(root, { onChange = () => {}, hashPassword, def
     },
     async addEvent(tid, ev) {
       const d = data(tid);
-      d.events.push({ id: root.seq++, topic: ev.topic, subjectType: ev.subjectType, subjectId: ev.subjectId || '', actor: ev.actor, payload: ev.payload ?? null, createdAt: new Date().toISOString() });
+      d.events.push({ id: root.seq++, topic: ev.topic, subjectType: ev.subjectType, subjectId: ev.subjectId || '', actor: ev.actor, who: ev.who ? { user: ev.who.user, name: ev.who.name, roles: ev.who.roles || [] } : null, payload: ev.payload ?? null, createdAt: new Date().toISOString() });
       if (d.events.length > MAX_EVENTS) d.events.splice(0, d.events.length - MAX_EVENTS);
       changed();
     },
-    async listEvents(tid, { since = 0, limit = 100, topic } = {}) {
-      return clone(data(tid).events.filter((e) => e.id > since && (!topic || e.topic === topic)).slice(0, limit));
+    /** Filter: since/before (id), from/to (ISO-Zeitpunkte), actor, user, role, topic ("bookings/" = alle Buchungs-Themen), desc */
+    async listEvents(tid, { since = 0, before, limit = 100, topic, from, to, actor, user, role, desc = false } = {}) {
+      const t = (iso) => new Date(iso).getTime();
+      const list = data(tid).events.filter(
+        (e) =>
+          e.id > since &&
+          (!before || e.id < before) &&
+          (!topic || (topic.endsWith('/') ? e.topic.startsWith(topic) : e.topic === topic)) &&
+          (!from || t(e.createdAt) >= t(from)) &&
+          (!to || t(e.createdAt) < t(to)) &&
+          (!actor || e.actor === actor) &&
+          (!user || e.who?.user === user) &&
+          (!role || !!e.who?.roles.includes(role))
+      );
+      if (desc) list.reverse();
+      return clone(list.slice(0, limit).map((e) => ({ who: null, ...e })));
     },
   };
 }
