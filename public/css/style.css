@@ -739,3 +739,20 @@ table.data.mx-pivot tr:hover td { filter: brightness(.97); }
 .pass-export { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin-top: 1rem; }
 .pass-export .btn { text-decoration: none; }
 .pass-export [aria-disabled="true"] { opacity: .5; pointer-events: none; }
+
+/* Team: Mitarbeiter-Konten und Rollen (team-admin.js) */
+.topbar .user-chip { color: var(--header-text); opacity: .85; font-size: .85rem; white-space: nowrap; }
+#tab-team .card { display: grid; gap: .6rem; }
+#tab-team .card p { margin: 0; }
+.team-matrix th.center, .team-matrix td.center { text-align: center; }
+.team-matrix td:first-child { white-space: normal; min-width: 14rem; }
+.team-matrix tr.team-group th { background: var(--bg); font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--navy); padding-top: .7rem; }
+.team-yes { color: var(--free-dark); font-weight: 700; }
+.team-fieldset { border: 1px solid var(--line); border-radius: 10px; padding: .5rem .8rem .7rem; margin: 0; display: grid; gap: .35rem; }
+.team-fieldset legend { font-size: .8rem; font-weight: 700; color: var(--navy); padding: 0 .3rem; }
+.team-perm { align-items: flex-start !important; }
+.team-perm input { flex: none; margin-top: .15rem; }
+.team-perm span { display: grid; gap: .05rem; }
+.team-perm small { font-weight: 400; font-size: .78rem; }
+#sf-secret { display: grid; gap: .4rem; }
+@media (max-width: 700px) { .topbar .user-chip { display: none; } }

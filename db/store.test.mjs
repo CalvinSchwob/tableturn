@@ -96,6 +96,44 @@ test('JSON- und MySQL-Speicher liefern dieselben Daten', async () => {
       r.afterAdminRevoke = [!!(await s.getSession('admin-' + id)), !!(await s.getSession('gast-' + id))];
       await s.revokeSessions(id, { customerId: cid });
       r.afterCustomerRevoke = !!(await s.getSession('gast-' + id));
+
+      // Mitarbeiter-Konten und Rollen
+      const noCreated = ({ createdAt, ...x }) => x;
+      await s.saveRole(id, { id: 'rolle1', name: 'Service', permissions: ['bookings.view', 'bookings.edit'] });
+      await s.saveRole(id, { id: 'rolle2', name: 'Küche', permissions: ['kitchen.view'] });
+      await s.saveRole(id, { id: 'rolle1', name: 'Service', permissions: ['bookings.view'] }); // ändern
+      r.roles = (await s.listRoles(id)).map(noCreated);
+      const st = { id: 'konto1', username: 'anna', name: 'Anna', roleIds: ['rolle2', 'rolle1'], active: true, mustChangePassword: true, lastLoginAt: null, passwordHash: 'x$st' };
+      await s.saveStaff(id, st);
+      await s.saveStaff(id, { ...st, name: 'Anna K.', mustChangePassword: false, lastLoginAt: '2026-01-02T03:04:05.000Z' });
+      await s.saveStaff(id, { ...st, id: 'konto2', username: 'bert', name: 'Bert', roleIds: [], active: false });
+      r.staff = (await s.listStaff(id)).map(noCreated);
+      r.staffByName = noCreated(await s.getStaff(id, { username: 'anna' }));
+      r.noStaff = await s.getStaff(id, { username: 'niemand' });
+      if (s.exportTenant) {
+        // Umzug auf einen anderen Server (db/tenant-db.js): Export → neue Firma → gleiche Konten und Rollen
+        const id2 = newId();
+        await s.createTenant({ id: id2, slug: `${slug}-k`, name: 'Kopie', status: 'active', passwordHash: 'x$k', mustChangePassword: false }, await s.exportTenant(id));
+        try {
+          assert.deepEqual((await s.listRoles(id2)).map(noCreated), r.roles);
+          assert.deepEqual((await s.listStaff(id2)).map(noCreated), r.staff);
+          assert.equal((await s.getStaff(id2, { id: 'konto1' })).passwordHash, 'x$st');
+        } finally {
+          await s.deleteTenant(id2);
+        }
+      }
+      await s.deleteRole(id, 'rolle2');
+      r.afterRoleDelete = (await s.getStaff(id, { id: 'konto1' })).roleIds;
+      const soon = new Date(Date.now() + 60_000);
+      await s.createSession('owner-' + id, { role: 'tenant', tenantId: id }, soon);
+      await s.createSession('staff-' + id, { role: 'tenant', tenantId: id, staffId: 'konto1' }, soon);
+      r.staffSession = (({ tenantId, ...x }) => x)(await s.getSession('staff-' + id));
+      await s.revokeSessions(id, { staffId: null }); // nur Hauptzugang
+      r.afterOwnerRevoke = [!!(await s.getSession('owner-' + id)), !!(await s.getSession('staff-' + id))];
+      await s.revokeSessions(id, { staffId: 'konto1' });
+      r.afterStaffRevoke = !!(await s.getSession('staff-' + id));
+      await s.deleteStaff(id, 'konto1');
+      r.staffAfterDelete = (await s.listStaff(id)).map((a) => a.username);
       results[name] = r;
     } finally {
       await s.deleteTenant(id);
@@ -117,5 +155,15 @@ test('JSON- und MySQL-Speicher liefern dieselben Daten', async () => {
   assert.equal(m.updated.passwordHash, 'x$neu');
   assert.deepEqual(m.afterAdminRevoke, [false, true]);
   assert.equal(m.afterCustomerRevoke, false);
+  assert.deepEqual(m.roles, [{ id: 'rolle2', name: 'Küche', permissions: ['kitchen.view'] }, { id: 'rolle1', name: 'Service', permissions: ['bookings.view'] }]);
+  assert.deepEqual(m.staff.map((a) => [a.username, a.name, a.roleIds.join(), a.active, a.mustChangePassword, 'passwordHash' in a]), [['anna', 'Anna K.', 'rolle1,rolle2', true, false, false], ['bert', 'Bert', '', false, true, false]]);
+  assert.equal(m.staffByName.passwordHash, 'x$st');
+  assert.equal(m.staffByName.lastLoginAt, '2026-01-02T03:04:05.000Z');
+  assert.equal(m.noStaff, null);
+  assert.deepEqual(m.afterRoleDelete, ['rolle1']);
+  assert.equal(m.staffSession.staffId, 'konto1');
+  assert.deepEqual(m.afterOwnerRevoke, [false, true]);
+  assert.equal(m.afterStaffRevoke, false);
+  assert.deepEqual(m.staffAfterDelete, ['bert']);
   if (results.mysql) for (const k of Object.keys(m)) assert.deepEqual(results.mysql[k], m[k], `Unterschied bei ${k}`);
 });

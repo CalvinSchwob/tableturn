@@ -12,6 +12,7 @@ import { normalizeTheme } from './theme.js';
 import { DEFAULT_SETTINGS, normalizeSettings, safeSettings, dayHours, leadLabel, rangeFor, rangesLabel } from './settings.js';
 import { seedMenu, validateMenu, buildOrder } from './menu.js';
 import { TABLE_SHAPES, POLY_ELEMENT_TYPES, SHAPE_LIMITS, normalizeTableShape, validatePoints } from './shapes.js';
+import { PERMISSIONS, PERMISSION_GROUPS, OWNER_USERNAME } from './permissions.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -376,6 +377,47 @@ function validNewPassword(next, current) {
   return pw;
 }
 
+// ---------------------------------------------------------------- Mitarbeiter, Rollen, Rechte
+
+/** Rechte eines Mitarbeiter-Kontos = Vereinigung der Rechte seiner Rollen. */
+function staffPermissions(staff, roles) {
+  return new Set(roles.filter((r) => staff.roleIds.includes(r.id)).flatMap((r) => r.permissions));
+}
+
+// Admin-Routen → nötiges Recht (eines genügt). Was hier fehlt, gibt es nicht (404) – neue Routen also hier eintragen.
+const ADMIN_ROUTES = [
+  // Belegungsplan, Liste, Küche, Auswertung und Grundriss-Editor (Warnung vor Buchungen) lesen Buchungen
+  [/^GET \/api\/admin\/bookings$/, ['bookings.view', 'kitchen.view', 'stats.view', 'floorplan.edit']],
+  [/^POST \/api\/admin\/bookings$/, ['bookings.edit']],
+  [/^PUT \/api\/admin\/bookings\/[\w-]+$/, ['bookings.edit']],
+  [/^DELETE \/api\/admin\/bookings\/[\w-]+$/, ['bookings.delete']],
+  [/^GET \/api\/admin\/customers$/, ['bookings.view']],
+  [/^PUT \/api\/admin\/menu$/, ['menu.edit']],
+  [/^PUT \/api\/admin\/floorplan$/, ['floorplan.edit']],
+  [/^(POST|PUT|DELETE) \/api\/admin\/tables(\/[\w-]+)?$/, ['floorplan.edit']],
+  [/^PUT \/api\/admin\/theme$/, ['design.edit']],
+  [/^PUT \/api\/admin\/settings$/, ['settings.edit']],
+  [/^(GET|PUT|DELETE) \/api\/admin\/database$/, ['database.manage']],
+  [/^(GET|POST|DELETE) \/api\/admin\/reports(\/[\w-]+)?$/, ['stats.view']],
+  [/^(GET|PUT|DELETE) \/api\/admin\/metafields(\/\d+)?$/, ['integrations.manage']],
+  [/^GET \/api\/admin\/events$/, ['integrations.manage']],
+  [/^(GET|POST|PUT|DELETE) \/api\/admin\/team(\/[\w/-]+)?$/, ['team.manage']],
+];
+const routePermissions = (method, p) => ADMIN_ROUTES.find(([re]) => re.test(`${method} ${p}`))?.[1] || null;
+
+const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{0,38}[a-z0-9]$/;
+const PERMISSION_LABELS = Object.fromEntries(PERMISSION_GROUPS.flatMap((g) => g.items.map(([k, label]) => [k, label])));
+const LIMITS = { roles: 50, staff: 200 };
+
+/** Rolle aus dem Editor prüfen; Rechte in Katalog-Reihenfolge. */
+function validRole(body, roles, id) {
+  const name = str(body.name);
+  if (!name || name.length > 40) throw new HttpError(400, 'Bitte einen Rollennamen (max. 40 Zeichen) angeben.');
+  if (roles.some((r) => r.id !== id && r.name.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `Die Rolle „${name}“ gibt es bereits.`);
+  if (!Array.isArray(body.permissions) || body.permissions.some((k) => !PERMISSIONS.includes(k))) throw new HttpError(400, 'Unbekannte Berechtigung.');
+  return { name, permissions: PERMISSIONS.filter((k) => body.permissions.includes(k)) };
+}
+
 // ---------------------------------------------------------------- Validierung
 
 /** Vorname, Nachname, E-Mail prüfen (Buchung und Gastkonto). */
@@ -685,9 +727,15 @@ async function tenantRoute(store, req, auth) {
 
   // Eine Sitzung gilt nur für genau diese Firma; via = 'platform' kennzeichnet den Support-Zugriff durch tableturn
   const s = token ? await store.getSession(token) : null;
-  const admin = s?.role === 'tenant' && s.tenantId === tenant.id ? s : null;
+  let admin = s?.role === 'tenant' && s.tenantId === tenant.id ? s : null;
   const customerId = s?.role === 'customer' && s.tenantId === tenant.id ? s.customerId : null; // Gastkonto dieser Firma
+  // Mitarbeiter-Konto (staffId) – ohne: Hauptzugang „admin“ oder Support, beide mit allen Rechten
+  const staff = admin?.staffId ? await store.getStaff(tenant.id, { id: admin.staffId }) : null;
+  if (admin?.staffId && !staff?.active) admin = null; // gelöscht oder deaktiviert: Sitzung gilt nicht mehr
   const support = admin?.via === 'platform';
+  // Rechte bei jeder Anfrage neu aus den Rollen – Änderungen an Rollen wirken sofort
+  const perms = !admin ? new Set() : staff ? staffPermissions(staff, await store.listRoles(tenant.id)) : new Set(PERMISSIONS);
+  const mustChange = support ? false : staff ? staff.mustChangePassword : !!tenant.mustChangePassword;
 
   if (tenant.status === 'suspended' && !support) {
     throw new HttpError(
@@ -698,36 +746,51 @@ async function tenantRoute(store, req, auth) {
     );
   }
 
+  // Anmeldung: ohne Benutzername (oder „admin“) mit dem Restaurant-Passwort, sonst mit einem Mitarbeiter-Konto
   if (method === 'POST' && p === '/api/admin/login') {
-    if (!auth.verifyPassword(String(body.password || ''), tenant.passwordHash)) throw new HttpError(401, 'Falsches Passwort.');
-    return ok({ token: await newSession(store, { role: 'tenant', tenantId: tenant.id }), mustChangePassword: !!tenant.mustChangePassword });
+    const username = str(body.username).toLowerCase();
+    const password = String(body.password || '');
+    if (!username || username === OWNER_USERNAME) {
+      if (!auth.verifyPassword(password, tenant.passwordHash)) throw new HttpError(401, username ? 'Benutzername oder Passwort ist falsch.' : 'Falsches Passwort.');
+      return ok({ token: await newSession(store, { role: 'tenant', tenantId: tenant.id }), mustChangePassword: !!tenant.mustChangePassword });
+    }
+    const acc = await store.getStaff(tenant.id, { username });
+    // auch ohne Konto ein Passwort prüfen, damit die Antwortzeit nicht verrät, ob es den Benutzer gibt
+    if (!auth.verifyPassword(password, acc ? acc.passwordHash : tenant.passwordHash) || !acc) throw new HttpError(401, 'Benutzername oder Passwort ist falsch.');
+    if (!acc.active) throw new HttpError(403, 'Dieses Konto ist deaktiviert. Bitte wenden Sie sich an Ihre Restaurantleitung.');
+    await store.saveStaff(tenant.id, { ...acc, lastLoginAt: new Date().toISOString() });
+    return ok({ token: await newSession(store, { role: 'tenant', tenantId: tenant.id, staffId: acc.id }), mustChangePassword: acc.mustChangePassword });
   }
 
   if (p.startsWith('/api/admin/')) {
     if (!admin) throw new HttpError(401, 'Nicht angemeldet.');
 
     if (method === 'GET' && p === '/api/admin/me') {
-      return ok({ slug: tenant.slug, name: tenant.name, support, mustChangePassword: !!tenant.mustChangePassword && !support });
+      const user = staff ? { id: staff.id, username: staff.username, name: staff.name, owner: false } : { id: null, username: OWNER_USERNAME, name: support ? 'tableturn-Support' : 'Hauptzugang', owner: !support };
+      return ok({ slug: tenant.slug, name: tenant.name, support, mustChangePassword: mustChange, user, permissions: PERMISSIONS.filter((k) => perms.has(k)) });
     }
 
     if (method === 'PUT' && p === '/api/admin/password') {
       if (support) throw new HttpError(403, 'Im Support-Zugriff bitte „Passwort zurücksetzen“ in der Plattform verwenden.');
       const current = String(body.current ?? '');
-      if (!auth.verifyPassword(current, tenant.passwordHash)) throw new HttpError(400, 'Das aktuelle Passwort ist falsch.');
-      await store.updateTenant(tenant.id, { passwordHash: auth.hashPassword(validNewPassword(body.next, current)), mustChangePassword: false });
-      // alle anderen Sitzungen der Firma beenden (z. B. falls das alte Passwort weitergegeben wurde)
-      await store.revokeSessions(tenant.id, { includeSupport: false });
-      await store.addEvent(tenant.id, { topic: 'tenant/password_changed', subjectType: 'tenant', subjectId: tenant.id, actor: 'admin' });
-      return ok({ token: await newSession(store, { role: 'tenant', tenantId: tenant.id }) });
+      if (!auth.verifyPassword(current, staff ? staff.passwordHash : tenant.passwordHash)) throw new HttpError(400, 'Das aktuelle Passwort ist falsch.');
+      const passwordHash = auth.hashPassword(validNewPassword(body.next, current));
+      if (staff) await store.saveStaff(tenant.id, { ...staff, passwordHash, mustChangePassword: false });
+      else await store.updateTenant(tenant.id, { passwordHash, mustChangePassword: false });
+      // alle anderen Sitzungen dieses Zugangs beenden (z. B. falls das alte Passwort weitergegeben wurde)
+      await store.revokeSessions(tenant.id, { includeSupport: false, staffId: staff ? staff.id : null });
+      await store.addEvent(tenant.id, { topic: 'tenant/password_changed', subjectType: staff ? 'staff' : 'tenant', subjectId: staff ? staff.id : tenant.id, actor: 'admin', payload: { username: staff ? staff.username : OWNER_USERNAME } });
+      return ok({ token: await newSession(store, { role: 'tenant', tenantId: tenant.id, staffId: staff?.id }) });
     }
 
     // Nach Anlage oder Passwort-Reset wird erst gearbeitet, wenn ein eigenes Passwort gesetzt ist
-    if (tenant.mustChangePassword && !support && p !== '/api/admin/logout') {
+    if (mustChange && p !== '/api/admin/logout') {
       throw new HttpError(403, 'Bitte zuerst ein eigenes Passwort festlegen.');
     }
   }
 
-  return route(store, tenant, { ...req, isAdmin: !!admin, customerId, actor: support ? 'support' : admin ? 'admin' : 'guest' }, auth);
+  const user = staff ? staff.username : support ? 'support' : OWNER_USERNAME;
+  return route(store, tenant, { ...req, isAdmin: !!admin, perms, staffId: staff?.id || null, user, customerId, actor: support ? 'support' : admin ? 'admin' : 'guest' }, auth);
 }
 
 /** Plattform-Verwaltung (tableturn als Anbieter): Firmen anlegen, sperren, Passwort zurücksetzen, Support-Zugriff. */
@@ -847,8 +910,117 @@ async function platformRoute(store, req, auth) {
   throw new HttpError(404, 'Unbekannte Anfrage.');
 }
 
+/**
+ * Mitarbeiter-Konten und Rollen (Reiter „Team“, Recht team.manage).
+ * Niemand vergibt oder entzieht Rechte, die er selbst nicht hat, und niemand ändert ein Konto mit mehr Rechten.
+ */
+async function teamRoute(store, tid, { method, p, body, perms, staffId, user, actor }, auth) {
+  const roles = await store.listRoles(tid);
+  const event = (topic, subjectType, subjectId, payload) => store.addEvent(tid, { topic, subjectType, subjectId, actor, payload: { ...payload, by: user } });
+  const permsOf = (roleIds) => roles.filter((r) => roleIds.includes(r.id)).flatMap((r) => r.permissions);
+  const mayGrant = (keys) => {
+    const missing = [...new Set(keys)].filter((k) => !perms.has(k));
+    if (missing.length) throw new HttpError(403, `Sie können nur Rechte vergeben oder entziehen, die Ihr eigenes Konto hat (fehlt: ${missing.map((k) => PERMISSION_LABELS[k]).join(', ')}).`);
+  };
+  const publicStaff = ({ passwordHash, ...a }) => a;
+  const validName = (v) => {
+    const n = str(v);
+    if (!n || n.length > 80) throw new HttpError(400, 'Bitte einen Namen (max. 80 Zeichen) angeben.');
+    return n;
+  };
+  const validRoleIds = (ids) => {
+    if (!Array.isArray(ids) || ids.some((id) => !roles.some((r) => r.id === id))) throw new HttpError(400, 'Unbekannte Rolle.');
+    return [...new Set(ids)];
+  };
+  let m;
+
+  if (method === 'GET' && p === '/api/admin/team') return ok({ roles, staff: await store.listStaff(tid) });
+
+  // ---- Rollen
+  if (method === 'POST' && p === '/api/admin/team/roles') {
+    if (roles.length >= LIMITS.roles) throw new HttpError(400, `Höchstens ${LIMITS.roles} Rollen möglich.`);
+    const role = { id: newId(), ...validRole(body, roles) };
+    mayGrant(role.permissions);
+    await store.saveRole(tid, role);
+    await event('team/role_create', 'role', role.id, { name: role.name, permissions: role.permissions });
+    return ok({ role }, 201);
+  }
+  if ((m = p.match(/^\/api\/admin\/team\/roles\/([\w-]+)$/))) {
+    const old = roles.find((r) => r.id === m[1]);
+    if (!old) throw new HttpError(404, 'Rolle nicht gefunden.');
+    mayGrant(old.permissions);
+    if (method === 'PUT') {
+      const role = { id: old.id, ...validRole(body, roles, old.id) };
+      mayGrant(role.permissions);
+      await store.saveRole(tid, role);
+      await event('team/role_update', 'role', role.id, { name: role.name, permissions: role.permissions });
+      return ok({ role });
+    }
+    if (method === 'DELETE') {
+      await store.deleteRole(tid, old.id);
+      await event('team/role_delete', 'role', old.id, { name: old.name });
+      return ok({ ok: true });
+    }
+  }
+
+  // ---- Mitarbeiter
+  if (method === 'POST' && p === '/api/admin/team/staff') {
+    const all = await store.listStaff(tid);
+    if (all.length >= LIMITS.staff) throw new HttpError(400, `Höchstens ${LIMITS.staff} Mitarbeiter-Konten möglich.`);
+    const username = str(body.username).toLowerCase();
+    if (!USERNAME_RE.test(username)) throw new HttpError(400, 'Benutzername: 2–40 Zeichen, nur Kleinbuchstaben, Ziffern, Punkt, Binde- und Unterstrich.');
+    if (username === OWNER_USERNAME) throw new HttpError(409, '„admin“ ist der Hauptzugang des Restaurants – bitte einen anderen Benutzernamen wählen.');
+    if (all.some((a) => a.username === username)) throw new HttpError(409, `Den Benutzernamen „${username}“ gibt es bereits.`);
+    const roleIds = validRoleIds(body.roleIds ?? []);
+    mayGrant(permsOf(roleIds));
+    const password = newPassword();
+    const acc = { id: newId(), username, name: validName(body.name), roleIds, active: true, mustChangePassword: true, lastLoginAt: null, passwordHash: auth.hashPassword(password) };
+    await store.saveStaff(tid, acc);
+    await event('team/staff_create', 'staff', acc.id, { username, roleIds });
+    // Startpasswort nur in dieser Antwort – gespeichert ist nur der Hash
+    return ok({ staff: publicStaff(await store.getStaff(tid, { id: acc.id })), password }, 201);
+  }
+  if ((m = p.match(/^\/api\/admin\/team\/staff\/([\w-]+)(\/reset-password)?$/))) {
+    const acc = await store.getStaff(tid, { id: m[1] });
+    if (!acc) throw new HttpError(404, 'Mitarbeiter nicht gefunden.');
+    mayGrant(permsOf(acc.roleIds));
+    const self = acc.id === staffId;
+    if (method === 'POST' && m[2]) {
+      const password = newPassword();
+      await store.saveStaff(tid, { ...acc, passwordHash: auth.hashPassword(password), mustChangePassword: true });
+      await store.revokeSessions(tid, { staffId: acc.id });
+      await event('team/staff_password_reset', 'staff', acc.id, { username: acc.username });
+      return ok({ staff: publicStaff(await store.getStaff(tid, { id: acc.id })), password });
+    }
+    if (method === 'PUT' && !m[2]) {
+      const next = { ...acc };
+      if (body.name !== undefined) next.name = validName(body.name);
+      if (body.roleIds !== undefined) {
+        next.roleIds = validRoleIds(body.roleIds);
+        mayGrant(permsOf(next.roleIds));
+      }
+      if (body.active !== undefined) {
+        if (self && !body.active) throw new HttpError(400, 'Sie können Ihr eigenes Konto nicht deaktivieren.');
+        next.active = !!body.active;
+      }
+      await store.saveStaff(tid, next);
+      if (!next.active) await store.revokeSessions(tid, { staffId: acc.id });
+      await event('team/staff_update', 'staff', acc.id, { username: acc.username, fields: Object.keys(body) });
+      return ok({ staff: publicStaff(await store.getStaff(tid, { id: acc.id })) });
+    }
+    if (method === 'DELETE' && !m[2]) {
+      if (self) throw new HttpError(400, 'Sie können Ihr eigenes Konto nicht löschen.');
+      await store.revokeSessions(tid, { staffId: acc.id });
+      await store.deleteStaff(tid, acc.id);
+      await event('team/staff_delete', 'staff', acc.id, { username: acc.username });
+      return ok({ ok: true });
+    }
+  }
+  throw new HttpError(404, 'Nicht gefunden.');
+}
+
 /** Routen eines Restaurants. isAdmin = gültige Admin-Sitzung für genau diese Firma, actor = wer handelt (Protokoll). */
-async function route(store, tenant, { method, path: p, query: q, body = {}, token, isAdmin, customerId, actor }, auth) {
+async function route(store, tenant, { method, path: p, query: q, body = {}, token, isAdmin, perms = new Set(), staffId = null, user = '', customerId, actor }, auth) {
   const tid = tenant.id;
   let m;
   const event = (topic, subjectType, subjectId, payload) => store.addEvent(tid, { topic, subjectType, subjectId, actor, payload });
@@ -992,6 +1164,13 @@ async function route(store, tenant, { method, path: p, query: q, body = {}, toke
       await store.deleteSession(token);
       return ok({ ok: true });
     }
+
+    // Rechte prüfen (Mitarbeiter-Konten); der Hauptzugang und der Support haben alle Rechte
+    const need = routePermissions(method, p);
+    if (!need) throw new HttpError(404, 'Nicht gefunden.');
+    if (!need.some((k) => perms.has(k))) throw new HttpError(403, 'Dafür fehlt Ihrem Konto die Berechtigung. Bitte wenden Sie sich an Ihre Restaurantleitung.');
+
+    if (p.startsWith('/api/admin/team')) return teamRoute(store, tid, { method, p, body, perms, staffId, user, actor }, auth);
 
     if (method === 'GET' && p === '/api/admin/bookings') {
       const from = q.get('from');

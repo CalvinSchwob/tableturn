@@ -179,6 +179,31 @@ Buchungen ohne Anmeldung mit derselben E-Mail werden dem Konto **nicht** zugeord
 nicht bestätigt, sonst könnte jemand mit fremder E-Mail fremde Buchungen sehen. Mit E-Mail-Bestätigung ließen sich diese
 Buchungen später übernehmen (`UPDATE bookings SET account_id = … WHERE customer_id = …`).
 
+### Mitarbeiter-Konten und Rollen
+
+Jedes Restaurant hat einen **Hauptzugang** (Benutzer `admin`, Passwort in `tenants.password_hash`, alle Rechte) – das ist das
+bisherige Restaurant-Passwort, das tableturn beim Anlegen vergibt und in der Plattform zurücksetzt. Daneben legt das Restaurant
+im Reiter „Team“ beliebig viele **Mitarbeiter-Konten** an und weist ihnen **Rollen** zu.
+
+| Tabelle | Inhalt |
+| --- | --- |
+| `staff_roles` | Rolle je Restaurant: Name (eindeutig), `permissions` = JSON-Liste von Rechten |
+| `staff_accounts` | Konto: `username` (eindeutig je Restaurant, klein geschrieben), Name, Passwort-Hash, `active`, `must_change_password`, letzte Anmeldung |
+| `staff_account_roles` | Rollen je Konto (mehrere möglich; Löschen einer Rolle entfernt die Zuordnung per CASCADE) |
+| `sessions.staff_id` | Anmeldung eines Mitarbeiters (`NULL` = Hauptzugang bzw. Support) |
+
+- **Rechte** stehen als fester Katalog in [public/js/permissions.js](../public/js/permissions.js) (z. B. `bookings.view`,
+  `bookings.edit`, `bookings.delete`, `kitchen.view`, `stats.view`, `menu.edit`, `floorplan.edit`, `design.edit`, `settings.edit`,
+  `database.manage`, `integrations.manage`, `team.manage`). Ein Konto hat die Rechte aller seiner Rollen zusammen.
+- **Prüfung auf dem Server** bei jeder Anfrage: `core.js` ordnet jede Admin-Route in `ADMIN_ROUTES` einem Recht zu; was dort
+  fehlt, gibt es nicht (404), fehlendes Recht = 403. Rechte werden je Anfrage aus den Rollen gelesen, Änderungen wirken sofort.
+  Die Oberfläche blendet nur aus, was ohnehin abgelehnt würde.
+- **Keine Rechteausweitung**: Wer `team.manage` hat, kann nur Rechte vergeben oder entziehen, die das eigene Konto hat, und keine
+  Konten ändern, die mehr Rechte haben. Eigenes Konto deaktivieren oder löschen geht nicht.
+- **Startpasswort**: Neue Konten und „Passwort zurücksetzen“ erzeugen ein Startpasswort, das nur einmal angezeigt wird; beim
+  ersten Anmelden muss ein eigenes gesetzt werden. Deaktivieren, Löschen und Zurücksetzen beenden die Sitzungen des Kontos.
+- Das Änderungsprotokoll nennt bei Team-Änderungen, wer sie gemacht hat (`payload.by` = Benutzername).
+
 ### Regeln (angelehnt an Shopify)
 
 | Regel | Warum |
@@ -217,6 +242,13 @@ und `X-Tenant: <kürzel>`.
 
 | Endpunkt | Zweck |
 | --- | --- |
+| `POST /api/admin/login` | `{ username?, password }` – ohne `username` (oder `admin`) Hauptzugang, sonst Mitarbeiter-Konto |
+| `GET /api/admin/me` | angemeldetes Konto (`user`) und seine Rechte (`permissions`) |
+| `GET /api/admin/team` | Rollen und Mitarbeiter-Konten (Recht `team.manage`) |
+| `POST /api/admin/team/roles`, `PUT/DELETE /api/admin/team/roles/:id` | Rolle `{ name, permissions }` anlegen / ändern / löschen |
+| `POST /api/admin/team/staff` | Konto `{ username, name, roleIds }` anlegen → `{ staff, password }` (Startpasswort, einmalig) |
+| `PUT/DELETE /api/admin/team/staff/:id` | Konto ändern `{ name?, roleIds?, active? }` / löschen |
+| `POST /api/admin/team/staff/:id/reset-password` | neues Startpasswort → `{ staff, password }` |
 | `GET /api/admin/customers?q=` | Gäste mit Anzahl Buchungen |
 | `POST /api/account/register`, `POST /api/account/login` | Gastkonto anlegen / anmelden → `{ token, account }` (ohne Admin-Token) |
 | `GET /api/account` | Profil und Buchungen des angemeldeten Gastes (Token aus Login) |
@@ -239,6 +271,7 @@ und `X-Tenant: <kürzel>`.
 **Ereignisse** (`events`): Jede Änderung wird protokolliert, mit Thema, Objekt, Auslöser (`guest | admin | support | platform`) und Daten.
 Themen: `bookings/create|update|delete`, `menu/update`, `settings/update`, `theme/update`, `floorplan/update`,
 `tables/create|update|delete`, `metafields/update`, `accounts/create|update`, `tenant/database_update`,
+`team/role_create|role_update|role_delete|staff_create|staff_update|staff_delete|staff_password_reset`,
 `tenant/create|update|password_reset|password_changed|support_access`.
 Ein Plugin merkt sich die letzte `id` und fragt mit `?since=<id>` nur Neues ab.
 Webhooks (aktive Benachrichtigung) gibt es noch nicht, die Tabelle ist aber ihre Grundlage.
@@ -255,7 +288,8 @@ Webhooks (aktive Benachrichtigung) gibt es noch nicht, die Tabelle ist aber ihre
 Wichtige Methoden (alle `async`, erster Parameter ist die Firmen-ID): `getSettings/saveSettings`, `getTheme/saveTheme`,
 `getMenu/saveMenu`, `getFloorplan/saveFloorplan/saveTable/deleteTable`,
 `listBookings/getBooking/findBooking/saveBooking/deleteBooking`, `listCustomers`, `listReports/saveReport/deleteReport`,
-`listMetafields/setMetafield/deleteMetafield`, `addEvent/listEvents`, dazu Firmen (`getTenant`, `createTenant`, …)
+`listMetafields/setMetafield/deleteMetafield`, `addEvent/listEvents`, `listRoles/saveRole/deleteRole`,
+`listStaff/getStaff/saveStaff/deleteStaff`, dazu Firmen (`getTenant`, `createTenant`, …)
 und Sitzungen (`createSession`, `getSession`, …).
 `saveBooking` gibt `false` zurück, wenn der Tisch zu der Zeit schon belegt ist. MySQL prüft das in einer Transaktion
 mit Zeilensperre auf dem Tisch, damit zwei gleichzeitige Buchungen nicht beide durchkommen.
