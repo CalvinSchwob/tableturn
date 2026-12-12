@@ -302,7 +302,9 @@ input:disabled, input[readonly] { background: #f3f5f8; color: var(--muted); }
 .pass-stub { background: var(--navy); color: var(--header-text); padding: 1.2rem; display: grid; align-content: center; gap: .4rem; border-left: 2px dashed #ffffff66; }
 .pass-stub small { color: #ffffffaa; }
 .pass-stub b { font-size: 1.35rem; letter-spacing: .08em; }
-.barcode { height: 46px; margin-top: .4rem; background: repeating-linear-gradient(90deg, #fff 0 2px, transparent 2px 4px, #fff 4px 5px, transparent 5px 8px, #fff 8px 11px, transparent 11px 12px); }
+/* QR-Code (qr.js): schwarz auf weiß, Ruhezone steckt im SVG */
+.qr { margin-top: .4rem; line-height: 0; justify-self: start; }
+.qr-svg { display: block; border-radius: 6px; }
 .confirm-actions { display: flex; justify-content: center; margin-top: 1.4rem; }
 @media (max-width: 640px) { .pass { grid-template-columns: 1fr; } .pass-stub { border-left: 0; border-top: 2px dashed #ffffff66; } }
 
@@ -759,3 +761,25 @@ table.data.mx-pivot tr:hover td { filter: brightness(.97); }
 .team-perm small { font-weight: 400; font-size: .78rem; }
 #sf-secret { display: grid; gap: .4rem; }
 @media (max-width: 700px) { .topbar .user-chip { display: none; } }
+
+/* ---------------------------------------------------------------- Scanner (Buchungscodes per Kamera) */
+.scan-wrap { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+@media (max-width: 800px) { .scan-wrap { grid-template-columns: 1fr; } }
+.scan-video { position: relative; background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 4 / 3; }
+.scan-video video { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Zielrahmen: QR-Code in die Mitte halten */
+.scan-frame { position: absolute; left: 30%; right: 30%; top: 23%; bottom: 23%; border: 3px solid #ffffffcc; border-radius: 10px; box-shadow: 0 0 0 999px #0005; pointer-events: none; }
+.scan-tools, .scan-manual { display: flex; gap: .6rem; align-items: end; flex-wrap: wrap; margin-top: .6rem; }
+.scan-manual label { display: grid; gap: .25rem; }
+.scan-result { border-left: 6px solid var(--line); min-height: 8rem; }
+.scan-result.ok { border-left-color: var(--free-dark); }
+.scan-result.warn { border-left-color: #d9a400; }
+.scan-result.bad { border-left-color: var(--busy); }
+.scan-verdict { font-weight: 800; font-size: 1.15rem; margin-bottom: .4rem; }
+.scan-result.ok .scan-verdict { color: var(--free-dark); }
+.scan-result.warn .scan-verdict { color: #8a6800; }
+.scan-result.bad .scan-verdict { color: var(--busy-dark); }
+.scan-name { font-size: 1.6rem; font-weight: 800; color: var(--heading); }
+.scan-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: .6rem; margin: .8rem 0; }
+.scan-facts dt { font-size: .7rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 700; }
+.scan-facts dd { margin: 0; font-size: 1.15rem; font-weight: 700; }

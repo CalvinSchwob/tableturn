@@ -5,6 +5,7 @@
 
 import { formatDateLong } from './util.js';
 import { formatPrice } from './menu.js';
+import { qrMatrix } from './qr.js';
 
 const stamp = (date, time) => `${date.replace(/-/g, '')}T${time.replace(':', '')}00`;
 const orderText = (o) => (o?.items || []).map((i) => `${i.qty}× ${i.name}`).join(', ');
@@ -186,6 +187,11 @@ export function pdfFor(b, info) {
   // Buchungscode groß
   d.text(L, d.y, 'BUCHUNGSCODE', { size: 9, color: '#667085' });
   d.text(L, d.y - 30, b.code, { size: 28, bold: true });
+  // QR-Code rechts daneben (3 pt je Modul, Ruhezone = weißes Papier) – zum Scannen am Einlass
+  const qr = qrMatrix(b.code);
+  const s = 3;
+  const [qx, qy] = [R - qr.length * s, d.y + 10];
+  qr.forEach((row, y) => row.forEach((dark, x) => dark && d.rect(qx + x * s, qy - (y + 1) * s, s, s, '#000000')));
   d.y -= 70;
   d.line(L, d.y, R);
   d.y -= 28;

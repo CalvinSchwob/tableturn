@@ -3,6 +3,7 @@ import {
   monthLabel, durationLabel, isBusyAt, overlaps, withTenant, tenantSlug,
 } from './util.js';
 import { icsFor, googleCalendarUrl, pdfFor, download } from './ticket.js';
+import { qrSvg } from './qr.js';
 import { initAccount, currentAccount, accountToken, onAccountChange, openAccount } from './account.js';
 import { renderFloor } from './floorplan.js';
 import { dayHours, isOpenAt, rangesLabel } from './settings.js';
@@ -581,7 +582,7 @@ function showConfirmation(b) {
       <div class="pass-stub">
         <small>Buchungscode</small>
         <b>${esc(b.code)}</b>
-        <div class="barcode" aria-hidden="true"></div>
+        <div class="qr">${qrSvg(b.code, { module: 5 })}</div>
       </div>
     </div>
     ${

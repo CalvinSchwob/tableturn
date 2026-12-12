@@ -10,10 +10,12 @@
  *   APPLE_PASS_CERT (Pfad Zertifikat .pem), APPLE_PASS_KEY (Pfad privater Schlüssel .pem),
  *   APPLE_PASS_KEY_PASSWORD (optional), APPLE_WWDR_CERT (Pfad Apple-WWDR-Zwischenzertifikat .pem)
  *
- * Google Wallet: Link https://pay.google.com/gp/v/save/<JWT>; der JWT enthält Klasse + Pass („Generic Pass“)
- *   und wird mit dem Schlüssel eines Google-Cloud-Dienstkontos signiert (RS256).
- *   Umgebungsvariablen: GOOGLE_WALLET_ISSUER_ID (aus der Google Pay & Wallet Console),
- *   GOOGLE_WALLET_KEY_FILE (Pfad zur JSON-Schlüsseldatei des Dienstkontos)
+ * Google Wallet („Generic Pass“): Der Server legt Klasse und Pass über die Wallet-API an bzw. aktualisiert sie
+ *   (Dienstkonto, OAuth), der Link https://pay.google.com/gp/v/save/<JWT> nennt dann nur noch die Pass-ID.
+ *   So kommen Fehler von Google lesbar zurück, und geänderte Buchungen aktualisieren den Pass.
+ *   Umgebungsvariablen: GOOGLE_WALLET_ISSUER_ID (aus der Google Pay & Wallet Console) und entweder
+ *   GOOGLE_WALLET_KEY (Inhalt der JSON-Schlüsseldatei des Dienstkontos, z. B. auf Render) oder
+ *   GOOGLE_WALLET_KEY_FILE (Pfad zu dieser Datei)
  *
  * booking = Buchung mit tableName/order, info = { restaurant, contact, color, textColor }
  */
@@ -31,13 +33,13 @@ function appleConfig() {
 }
 
 function googleConfig() {
-  if (!env.GOOGLE_WALLET_ISSUER_ID || !env.GOOGLE_WALLET_KEY_FILE) return null;
-  const key = JSON.parse(fs.readFileSync(env.GOOGLE_WALLET_KEY_FILE, 'utf8'));
+  if (!env.GOOGLE_WALLET_ISSUER_ID || !(env.GOOGLE_WALLET_KEY || env.GOOGLE_WALLET_KEY_FILE)) return null;
+  const key = JSON.parse(env.GOOGLE_WALLET_KEY || fs.readFileSync(env.GOOGLE_WALLET_KEY_FILE, 'utf8'));
   return { issuer: env.GOOGLE_WALLET_ISSUER_ID, email: key.client_email, privateKey: key.private_key };
 }
 
 /** Welche Wallets sind auf diesem Server eingerichtet? */
-exports.status = () => ({ apple: !!appleConfig(), google: !!env.GOOGLE_WALLET_ISSUER_ID && !!env.GOOGLE_WALLET_KEY_FILE });
+exports.status = () => ({ apple: !!appleConfig(), google: !!env.GOOGLE_WALLET_ISSUER_ID && !!(env.GOOGLE_WALLET_KEY || env.GOOGLE_WALLET_KEY_FILE) });
 
 // ---------------------------------------------------------------- Hilfen
 
@@ -186,9 +188,43 @@ exports.applePass = (b, info) => {
 
 const b64url = (v) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
 const de = (value) => ({ defaultValue: { language: 'de', value: String(value) } });
+const jwt = (claims, key) => {
+  const unsigned = `${b64url({ alg: 'RS256', typ: 'JWT' })}.${b64url(claims)}`;
+  return `${unsigned}.${crypto.createSign('RSA-SHA256').update(unsigned).sign(key, 'base64url')}`;
+};
+const API = 'https://walletobjects.googleapis.com/walletobjects/v1';
+let token = null; // { value, exp } – Zugriffstoken des Dienstkontos, ca. 1 Stunde gültig
+const classesReady = new Set();
 
-/** „In Google Wallet speichern“-Link mit signiertem JWT. */
-exports.googleSaveUrl = (b, info) => {
+/** OAuth-Zugriffstoken für die Wallet-API (JWT-Bearer mit dem Dienstkonto-Schlüssel). */
+async function accessToken(cfg) {
+  if (token && token.exp > Date.now() + 60_000) return token.value;
+  const now = Math.floor(Date.now() / 1000);
+  const assertion = jwt({ iss: cfg.email, scope: 'https://www.googleapis.com/auth/wallet_object.issuer', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 }, cfg.privateKey);
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Google-Anmeldung des Dienstkontos fehlgeschlagen: ${data.error_description || data.error || r.status}`);
+  token = { value: data.access_token, exp: Date.now() + data.expires_in * 1000 };
+  return token.value;
+}
+
+/** Klasse/Pass anlegen; gibt es ihn schon (409), ersetzen (update = true) oder lassen. */
+async function upsert(cfg, kind, body, update) {
+  const headers = { Authorization: `Bearer ${await accessToken(cfg)}`, 'Content-Type': 'application/json' };
+  let r = await fetch(`${API}/${kind}`, { method: 'POST', headers, body: JSON.stringify(body) });
+  if (r.status === 409 && update) r = await fetch(`${API}/${kind}/${encodeURIComponent(body.id)}`, { method: 'PUT', headers, body: JSON.stringify(body) });
+  if (!r.ok && r.status !== 409) {
+    const data = await r.json().catch(() => ({}));
+    throw new Error(`Google Wallet (${kind}, ${r.status}): ${data.error?.message || r.statusText}`);
+  }
+}
+
+/** „In Google Wallet speichern“-Link: Pass über die API anlegen/aktualisieren, dann signierter JWT mit der Pass-ID. */
+exports.googleSaveUrl = async (b, info) => {
   const cfg = googleConfig();
   if (!cfg) throw new Error('Google Wallet ist nicht eingerichtet.');
   const classId = `${cfg.issuer}.tableturn-reservierung`;
@@ -209,17 +245,13 @@ exports.googleSaveUrl = (b, info) => {
     ].filter(Boolean),
     validTimeInterval: { start: { date: at(b.date, b.start).toISOString() }, end: { date: at(b.date, b.end).toISOString() } },
   };
-  const claims = {
-    iss: cfg.email,
-    aud: 'google',
-    typ: 'savetowallet',
-    iat: Math.floor(Date.now() / 1000),
-    origins: [],
-    payload: { genericClasses: [{ id: classId }], genericObjects: [object] },
-  };
-  const unsigned = `${b64url({ alg: 'RS256', typ: 'JWT' })}.${b64url(claims)}`;
-  const sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(cfg.privateKey, 'base64url');
-  return `https://pay.google.com/gp/v/save/${unsigned}.${sig}`;
+  if (!classesReady.has(classId)) {
+    await upsert(cfg, 'genericClass', { id: classId }, false);
+    classesReady.add(classId);
+  }
+  await upsert(cfg, 'genericObject', object, true); // Buchung geändert → Pass aktualisiert
+  const claims = { iss: cfg.email, aud: 'google', typ: 'savetowallet', iat: Math.floor(Date.now() / 1000), origins: [], payload: { genericObjects: [{ id: object.id, classId }] } };
+  return `https://pay.google.com/gp/v/save/${jwt(claims, cfg.privateKey)}`;
 };
 
 exports._test = { zip, png, crc32, applePassJson };
