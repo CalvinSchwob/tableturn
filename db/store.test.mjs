@@ -70,6 +70,21 @@ test('JSON- und MySQL-Speicher liefern dieselben Daten', async () => {
       r.metafields = (await s.listMetafields(id, { namespace: 'app' })).map(({ id: _, ownerId, createdAt, updatedAt, ...m }) => m);
       await s.addEvent(id, { topic: 'bookings/create', subjectType: 'booking', subjectId: 'b1', actor: 'guest', payload: { x: 1 } });
       r.events = (await s.listEvents(id, { topic: 'bookings/create' })).map(({ id: _, createdAt, ...e }) => e);
+      // Protokoll: wer gehandelt hat und Filter (neueste zuerst)
+      const who = { user: 'anna', name: 'Anna K.', roles: ['Service'] };
+      await s.addEvent(id, { topic: 'bookings/delete', subjectType: 'booking', subjectId: 'b1', actor: 'admin', who, payload: { code: 'X' } });
+      await s.addEvent(id, { topic: 'team/role_create', subjectType: 'role', subjectId: 'r1', actor: 'admin', who: { ...who, user: 'bert', roles: [] } });
+      const topics = async (f) => (await s.listEvents(id, { desc: true, ...f })).map((e) => e.topic);
+      r.logFilters = {
+        all: await topics({}),
+        prefix: await topics({ topic: 'bookings/' }),
+        user: await topics({ user: 'anna' }),
+        role: await topics({ role: 'Service' }),
+        actor: await topics({ actor: 'guest' }),
+        future: await topics({ from: new Date(Date.now() + 60_000).toISOString() }),
+        past: await topics({ to: new Date(Date.now() - 60_000).toISOString() }),
+        who: (await s.listEvents(id, { user: 'anna' }))[0].who,
+      };
       await s.createSession('tok-' + id, { role: 'tenant', tenantId: id }, new Date(Date.now() + 60_000));
       r.session = await s.getSession('tok-' + id);
       r.session.tenantId = r.session.tenantId === id;
@@ -118,6 +133,7 @@ test('JSON- und MySQL-Speicher liefern dieselben Daten', async () => {
           assert.deepEqual((await s.listRoles(id2)).map(noCreated), r.roles);
           assert.deepEqual((await s.listStaff(id2)).map(noCreated), r.staff);
           assert.equal((await s.getStaff(id2, { id: 'konto1' })).passwordHash, 'x$st');
+          assert.deepEqual((await s.listEvents(id2, { user: 'anna' }))[0].who, r.logFilters.who); // Protokoll zieht mit um
         } finally {
           await s.deleteTenant(id2);
         }
@@ -142,6 +158,10 @@ test('JSON- und MySQL-Speicher liefern dieselben Daten', async () => {
     if (name === 'mysql') await s.end();
   }
   const m = results.memory;
+  assert.deepEqual(m.logFilters, {
+    all: ['team/role_create', 'bookings/delete', 'bookings/create'], prefix: ['bookings/delete', 'bookings/create'], user: ['bookings/delete'],
+    role: ['bookings/delete'], actor: ['bookings/create'], future: [], past: [], who: { user: 'anna', name: 'Anna K.', roles: ['Service'] },
+  });
   assert.equal(m.conflict, false);
   assert.equal(m.saved, true);
   assert.deepEqual(m.search, ['TESTCODE']);

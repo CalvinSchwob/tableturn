@@ -7,6 +7,7 @@ import { createSettingsEditor } from './settings-admin.js';
 import { createDatabasePanel } from './database-admin.js';
 import { createMetrics } from './metrics-admin.js';
 import { createTeamEditor } from './team-admin.js';
+import { createLog } from './log-admin.js';
 import { TAB_PERMISSIONS } from './permissions.js';
 import { dayHours, rangesLabel } from './settings.js';
 import { formatPrice, orderCount, orderSummary, orderListHtml, orderBreakdown, offerStatus } from './menu.js';
@@ -156,6 +157,7 @@ async function reloadCurrent() {
     $('#st-db').hidden = !can('database.manage');
     await Promise.all([can('settings.edit') && settingsEditor.load(), can('database.manage') && dbPanel.load()]);
   } else if (S.tab === 'team') await team.load();
+  else if (S.tab === 'log') await log.load();
   else if (S.tab === 'stats') await metrics.load();
   else await editor.load();
 }
@@ -282,6 +284,7 @@ let dbPanel; // Datenbank-Server des Restaurants (Reiter „Einstellungen“)
 let kitchen;
 let metrics;
 let team; // Mitarbeiter und Rollen (team-admin.js)
+let log; // Protokoll (log-admin.js)
 
 // ------------------------------------------------------------ Buchung bearbeiten
 
@@ -698,6 +701,7 @@ async function init() {
     },
   });
   team = createTeamEditor({ call, toast, me: () => S.me });
+  log = createLog({ call, toast });
   bindEvents();
 
   if (S.token) {

@@ -748,6 +748,9 @@ table.data.mx-pivot tr:hover td { filter: brightness(.97); }
 .team-matrix td:first-child { white-space: normal; min-width: 14rem; }
 .team-matrix tr.team-group th { background: var(--bg); font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; color: var(--navy); padding-top: .7rem; }
 .team-yes { color: var(--free-dark); font-weight: 700; }
+/* Protokoll: Stornierungen hervorheben */
+.lg-cancel td:first-child { box-shadow: inset 3px 0 0 var(--busy); }
+#tab-log .nowrap { white-space: nowrap; }
 .team-fieldset { border: 1px solid var(--line); border-radius: 10px; padding: .5rem .8rem .7rem; margin: 0; display: grid; gap: .35rem; }
 .team-fieldset legend { font-size: .8rem; font-weight: 700; color: var(--navy); padding: 0 .3rem; }
 .team-perm { align-items: flex-start !important; }

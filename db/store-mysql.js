@@ -31,6 +31,14 @@ const iso = (dt) => (dt ? `${String(dt).replace(' ', 'T')}Z` : null); // DATETIM
 const sqlDate = (isoStr) => (isoStr ? new Date(isoStr).toISOString().replace('T', ' ').replace('Z', '') : null); // ISO → DATETIME
 const bool = (v) => v === 1 || v === true || v === '1';
 const json = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
+// Protokoll: wer gehandelt hat (e.who = { user, name, roles }) – Spalten actor_user, actor_name, actor_roles
+const eventWho = (e) => (e.who ? [e.who.user, e.who.name, JSON.stringify(e.who.roles || [])] : [null, null, null]);
+const eventOut = (e) => ({
+  ...(e.id !== undefined && { id: Number(e.id) }),
+  topic: e.topic, subjectType: e.subject_type, subjectId: e.subject_id, actor: e.actor,
+  who: e.actor_user ? { user: e.actor_user, name: e.actor_name, roles: json(e.actor_roles) || [] } : null,
+  payload: json(e.payload), createdAt: iso(e.created_at),
+});
 const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 const chunks = (list) => Array.from({ length: Math.ceil(list.length / CHUNK) }, (_, i) => list.slice(i * CHUNK, (i + 1) * CHUNK));
 const likeEscape = (s) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -335,8 +343,8 @@ async function createMysqlStore(url, options = {}) {
       await db.query('INSERT INTO metafields (tenant_id, owner_type, owner_id, namespace, `key`, type, value) VALUES ?', [part.map((m) => [t.id, m.ownerType, m.ownerId, m.namespace, m.key, m.type, m.value])]);
     }
     for (const part of chunks(d.events || [])) {
-      await db.query('INSERT INTO events (tenant_id, topic, subject_type, subject_id, actor, payload, created_at) VALUES ?', [
-        part.map((e) => [t.id, e.topic, e.subjectType, e.subjectId || '', e.actor, e.payload ? JSON.stringify(e.payload) : null, sqlDate(e.createdAt)]),
+      await db.query('INSERT INTO events (tenant_id, topic, subject_type, subject_id, actor, actor_user, actor_name, actor_roles, payload, created_at) VALUES ?', [
+        part.map((e) => [t.id, e.topic, e.subjectType, e.subjectId || '', e.actor, ...eventWho(e), e.payload ? JSON.stringify(e.payload) : null, sqlDate(e.createdAt)]),
       ]);
     }
     for (const r of d.roles || []) await db.query('INSERT INTO staff_roles (tenant_id, id, name, permissions, created_at) VALUES (?, ?, ?, ?, ?)', [t.id, r.id, r.name, JSON.stringify(r.permissions), sqlDate(r.createdAt || new Date().toISOString())]);
@@ -427,7 +435,7 @@ async function createMysqlStore(url, options = {}) {
       const customers = await rows(pool, 'SELECT id, email, first_name, last_name, created_at FROM customers WHERE tenant_id = ?', [tid]);
       const accounts = await rows(pool, 'SELECT customer_id, password_hash, created_at, last_login_at FROM customer_accounts WHERE tenant_id = ?', [tid]);
       const metafields = await rows(pool, 'SELECT owner_type, owner_id, namespace, `key`, type, value FROM metafields WHERE tenant_id = ? ORDER BY id', [tid]);
-      const events = await rows(pool, 'SELECT topic, subject_type, subject_id, actor, payload, created_at FROM events WHERE tenant_id = ? ORDER BY id', [tid]);
+      const events = await rows(pool, 'SELECT * FROM events WHERE tenant_id = ? ORDER BY id', [tid]);
       const [theme] = await rows(pool, 'SELECT settings FROM themes WHERE tenant_id = ?', [tid]);
       return {
         floors: plan.floors,
@@ -440,7 +448,7 @@ async function createMysqlStore(url, options = {}) {
         accounts: accounts.map((a) => ({ customerId: a.customer_id, passwordHash: a.password_hash, createdAt: iso(a.created_at), lastLoginAt: iso(a.last_login_at) })),
         reports: await this.listReports(tid),
         metafields: metafields.map((m) => ({ ownerType: m.owner_type, ownerId: m.owner_id, namespace: m.namespace, key: m.key, type: m.type, value: m.value })),
-        events: events.map((e) => ({ topic: e.topic, subjectType: e.subject_type, subjectId: e.subject_id, actor: e.actor, payload: json(e.payload), createdAt: iso(e.created_at) })),
+        events: events.map(({ id, ...e }) => eventOut(e)),
         roles: await this.listRoles(tid),
         staff: await readStaff(pool, tid, '', [], true),
       };
@@ -720,11 +728,22 @@ async function createMysqlStore(url, options = {}) {
       return r.affectedRows > 0;
     },
     async addEvent(tid, e) {
-      await pool.query('INSERT INTO events (tenant_id, topic, subject_type, subject_id, actor, payload) VALUES (?, ?, ?, ?, ?, ?)', [tid, e.topic, e.subjectType, e.subjectId || '', e.actor, e.payload ? JSON.stringify(e.payload) : null]);
+      await pool.query('INSERT INTO events (tenant_id, topic, subject_type, subject_id, actor, actor_user, actor_name, actor_roles, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [tid, e.topic, e.subjectType, e.subjectId || '', e.actor, ...eventWho(e), e.payload ? JSON.stringify(e.payload) : null]);
     },
-    async listEvents(tid, { since = 0, limit = 100, topic } = {}) {
-      const list = await rows(pool, `SELECT * FROM events WHERE tenant_id = ? AND id > ? ${topic ? 'AND topic = ?' : ''} ORDER BY id LIMIT ?`, topic ? [tid, since, topic, limit] : [tid, since, limit]);
-      return list.map((e) => ({ id: Number(e.id), topic: e.topic, subjectType: e.subject_type, subjectId: e.subject_id, actor: e.actor, payload: json(e.payload), createdAt: iso(e.created_at) }));
+    /** Filter wie store-memory.js: since/before (id), from/to (ISO-Zeitpunkte), actor, user, role, topic ("bookings/" = alle Buchungs-Themen), desc */
+    async listEvents(tid, { since = 0, before, limit = 100, topic, from, to, actor, user, role, desc = false } = {}) {
+      const where = ['tenant_id = ?', 'id > ?'];
+      const params = [tid, since];
+      const add = (sql, v) => v !== undefined && v !== null && v !== '' && (where.push(sql), params.push(v));
+      add('id < ?', before);
+      add(topic?.endsWith('/') ? 'topic LIKE ?' : 'topic = ?', topic?.endsWith('/') ? `${topic}%` : topic);
+      add('created_at >= ?', sqlDate(from));
+      add('created_at < ?', sqlDate(to));
+      add('actor = ?', actor);
+      add('actor_user = ?', user);
+      add('JSON_CONTAINS(actor_roles, JSON_QUOTE(?))', role);
+      const list = await rows(pool, `SELECT * FROM events WHERE ${where.join(' AND ')} ORDER BY id ${desc ? 'DESC' : ''} LIMIT ?`, [...params, limit]);
+      return list.map(eventOut);
     },
   };
 }

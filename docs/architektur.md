@@ -124,6 +124,8 @@ erDiagram
     varchar topic
     varchar subject_id
     enum actor
+    varchar actor_user
+    json actor_roles
     json payload }
 ```
 
@@ -202,7 +204,8 @@ im Reiter „Team“ beliebig viele **Mitarbeiter-Konten** an und weist ihnen **
   Konten ändern, die mehr Rechte haben. Eigenes Konto deaktivieren oder löschen geht nicht.
 - **Startpasswort**: Neue Konten und „Passwort zurücksetzen“ erzeugen ein Startpasswort, das nur einmal angezeigt wird; beim
   ersten Anmelden muss ein eigenes gesetzt werden. Deaktivieren, Löschen und Zurücksetzen beenden die Sitzungen des Kontos.
-- Das Änderungsprotokoll nennt bei Team-Änderungen, wer sie gemacht hat (`payload.by` = Benutzername).
+- Jeder Protokolleintrag hält fest, wer gehandelt hat: Benutzername, Name und Rollen zum Zeitpunkt der Aktion (`who`).
+  Das Recht `log.view` öffnet den Reiter „Protokoll“.
 
 ### Regeln (angelehnt an Shopify)
 
@@ -262,17 +265,21 @@ und `X-Tenant: <kürzel>`.
 | `PUT /api/admin/metafields` | eigenes Feld setzen: `{ ownerType, ownerId, namespace, key, type, value }` |
 | `DELETE /api/admin/metafields/:id` | eigenes Feld löschen |
 | `GET /api/admin/events?since=<id>&limit=&topic=` | Änderungsprotokoll ab einer Ereignis-ID (Polling) |
+| `GET /api/admin/log?from=&to=&user=&actor=&role=&topic=&before=<id>&limit=` | Protokoll für den Reiter „Protokoll“ (Recht `log.view`), neueste zuerst; `from`/`to` als ISO-Zeitpunkt, `topic` mit `/` am Ende = ganzer Bereich (z. B. `bookings/`) → `{ events, users, roles }` |
 
 **Metafelder**: Ein Plugin speichert eigene Daten an Firma, Buchung, Gast, Tisch oder Gericht, ohne das Schema zu ändern.
 `ownerType`: `tenant | booking | customer | table | menu_item`; `type`: `string | integer | number | boolean | date | json`.
 `namespace` und `key`: Kleinbuchstaben, Ziffern und `_`. Beispiel: eine Kasse speichert den bezahlten Betrag mit
 `{ "ownerType": "booking", "ownerId": "…", "namespace": "kasse", "key": "bezahlt_cents", "type": "integer", "value": "4590" }`.
 
-**Ereignisse** (`events`): Jede Änderung wird protokolliert, mit Thema, Objekt, Auslöser (`guest | admin | support | platform`) und Daten.
+**Ereignisse** (`events`): Jede Änderung wird protokolliert, mit Thema, Objekt, Auslöser (`guest | admin | support | platform`), Daten und
+– bei Admin-Aktionen – `who = { user, name, roles }` (Spalten `actor_user`, `actor_name`, `actor_roles`, Migration 005).
+Buchungseinträge enthalten Code, Gastname, Datum, Zeit, Tisch, Personen und Vorbestellsumme (keine E-Mail);
+`bookings/update` zusätzlich `before` mit den alten Werten der geänderten Felder, `bookings/delete` = Stornierung.
 Themen: `bookings/create|update|delete`, `menu/update`, `settings/update`, `theme/update`, `floorplan/update`,
 `tables/create|update|delete`, `metafields/update`, `accounts/create|update`, `tenant/database_update`,
 `team/role_create|role_update|role_delete|staff_create|staff_update|staff_delete|staff_password_reset`,
-`tenant/create|update|password_reset|password_changed|support_access`.
+`tenant/create|update|password_reset|password_changed|support_access`, `auth/login`.
 Ein Plugin merkt sich die letzte `id` und fragt mit `?since=<id>` nur Neues ab.
 Webhooks (aktive Benachrichtigung) gibt es noch nicht, die Tabelle ist aber ihre Grundlage.
 
