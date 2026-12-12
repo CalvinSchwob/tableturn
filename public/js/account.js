@@ -11,7 +11,7 @@ const KEY = `tt-account:${tenantSlug() || '_'}`;
 let token = localStorage.getItem(KEY);
 let account = null; // { email, firstName, lastName, createdAt }
 let bookings = [];
-let listeners = [];
+const listeners = [];
 
 /** Angemeldetes Konto oder null. */
 export const currentAccount = () => account;

@@ -4,10 +4,6 @@
 // (MySQL: store-mysql.js, JSON-Datei/Browser: store-memory.js) – siehe docs/architektur.md.
 
 // Öffnungszeiten, Reservierungsregeln usw. sind pflegbar (db.settings, Reiter „Einstellungen“)
-export const CONFIG = {
-  restaurant: 'Restaurant „Zur Demo“',
-};
-
 import { normalizeTheme } from './theme.js';
 import { DEFAULT_SETTINGS, normalizeSettings, safeSettings, dayHours, leadLabel, rangeFor, rangesLabel } from './settings.js';
 import { seedMenu, validateMenu, buildOrder } from './menu.js';

@@ -43,7 +43,7 @@ function encrypt(text, key) {
 function decrypt(value, key) {
   const [v, iv, tag, data] = String(value).split(':');
   if (v !== 'v1') throw new Error('Unbekanntes Format der gespeicherten Verbindung.');
-  const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'));
+  const d = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'), { authTagLength: 16 });
   d.setAuthTag(Buffer.from(tag, 'base64'));
   return Buffer.concat([d.update(Buffer.from(data, 'base64')), d.final()]).toString('utf8');
 }
@@ -135,6 +135,7 @@ function createTenantRouter({ main, mainUrl, secret, allowPrivate = false, HttpE
     // Eigene/neue Server immer über TLS: Zugangsdaten gingen sonst im Klartext übers Netz (MySQL 8 verweigert dann auch die Anmeldung).
     // shortcut: Zertifikat wird nicht geprüft (Server haben meist selbstsignierte) – gegen Abhören auf dem Weg
     // (Man-in-the-Middle) je Server eine CA hinterlegen und rejectUnauthorized: true setzen.
+    // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
     const s = await createMysqlStore(url, { connectTimeout: 5000, ssl: { rejectUnauthorized: false } });
     try {
       await s.migrate(); // Schema anlegen bzw. neue Migrationen nachziehen
@@ -333,6 +334,7 @@ function createTenantRouter({ main, mainUrl, secret, allowPrivate = false, HttpE
       if (copied !== list.length) throw new HttpError(500, `Kopie unvollständig (${copied} von ${list.length} Firmen) – es wurde nichts umgestellt.`);
       const old = st.main;
       // TLS mitspeichern wie bei openStore getestet – sonst verbindet der Neustart unverschlüsselt (TiDB Cloud lehnt das ab)
+      // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
       await onMainChange(`${url}?ssl=${encodeURIComponent(JSON.stringify({ rejectUnauthorized: false }))}`);
       st.main = target;
       st.mainUrl = url;

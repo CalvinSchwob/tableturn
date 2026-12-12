@@ -1,0 +1,52 @@
+{
+  "public/js/admin.js": {
+    "no-alert": {
+      "count": 5
+    }
+  },
+  "public/js/database-admin.js": {
+    "no-alert": {
+      "count": 2
+    }
+  },
+  "public/js/design.js": {
+    "no-alert": {
+      "count": 2
+    }
+  },
+  "public/js/editor.js": {
+    "no-alert": {
+      "count": 2
+    }
+  },
+  "public/js/menu-admin.js": {
+    "no-alert": {
+      "count": 3
+    }
+  },
+  "public/js/metrics-admin.js": {
+    "no-alert": {
+      "count": 2
+    }
+  },
+  "public/js/mock.js": {
+    "no-alert": {
+      "count": 1
+    }
+  },
+  "public/js/platform.js": {
+    "no-alert": {
+      "count": 3
+    }
+  },
+  "public/js/settings-admin.js": {
+    "no-alert": {
+      "count": 1
+    }
+  },
+  "public/js/team-admin.js": {
+    "no-alert": {
+      "count": 3
+    }
+  }
+}

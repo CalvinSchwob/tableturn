@@ -1,0 +1,22 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "public/js/{booking,admin,platform,mock}.js",
+    "db/*.test.mjs",
+    "test/*.mjs",
+    "scripts/**/*.mjs"
+  ],
+  "ignoreExportsUsedInFile": true,
+  "project": [
+    "*.{js,mjs}",
+    "db/**/*.{js,mjs}",
+    "test/**/*.mjs",
+    "public/js/*.js",
+    "scripts/**/*.mjs"
+  ],
+  "ignoreIssues": {
+    "wallet.js": [
+      "exports"
+    ]
+  }
+}

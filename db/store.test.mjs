@@ -1,8 +1,8 @@
 // Vertragstest: JSON-Speicher (store-memory.js) und MySQL (store-mysql.js) müssen sich gleich verhalten.
-// Aufruf: npm test   (ohne MYSQL_URL wird nur der JSON-Speicher geprüft)
+// Aufruf: npm test (nur JSON-Speicher) · npm run test:int (zusätzlich MySQL in einem Wegwerf-Container)
 // Legt in MySQL eine eigene Test-Firma an und löscht sie am Ende wieder – andere Firmen bleiben unberührt.
 
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { randomBytes } from 'node:crypto';

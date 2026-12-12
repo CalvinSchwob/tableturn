@@ -1,0 +1,24 @@
+{
+  // Strenge Typprüfung für JavaScript. Geprüft werden alle Dateien, die mit `// @ts-check` beginnen; die übrigen
+  // kommen nach und nach dazu. Typen stehen als JSDoc im Code.
+  "compilerOptions": {
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "allowUnreachableCode": false,
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "target": "es2024",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "module": "nodenext",
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  "include": ["test/*.d.ts", "*.js", "*.mjs", "db/**/*.js", "db/**/*.mjs", "test/**/*.mjs", "scripts/**/*.mjs", "public/js/*.js"]
+}

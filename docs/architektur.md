@@ -59,11 +59,11 @@ DB_SECRET_KEY=<lange Zufallszeichenkette>   # für eigene Datenbank-Server der R
 
 npm start        # legt das Schema an (db/schema.sql, idempotent); leere DB -> übernimmt data/db.json oder Demo-Daten
 npm run reset    # löscht alle Tabellen und legt Schema + Demo-Daten neu an – ACHTUNG: alle Daten weg
-npm test         # Vertragstest: JSON-Speicher und MySQL liefern dieselben Daten (db/store.test.mjs)
+npm run test:int # Vertragstest: JSON-Speicher und MySQL liefern dieselben Daten (db/store.test.mjs), Wegwerf-Datenbank in Docker
 ```
 
 Der Datenbank-Benutzer braucht `SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES` auf die Datenbank.
-Voraussetzung: MySQL ≥ 8.0.19 (getestet mit 8.4 LTS), Node ≥ 22.9.
+Voraussetzung: MySQL ≥ 8.0.19 (getestet mit 8.4 LTS), Node 26 (genaue Version: `.node-version`).
 
 ## Datenmodell
 

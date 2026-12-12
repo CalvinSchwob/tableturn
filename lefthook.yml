@@ -1,0 +1,10 @@
+# Prüfungen vor jedem Commit. Einmalig einschalten: npm run hooks
+pre-commit:
+  parallel: true
+  jobs:
+    - name: Lint
+      glob: '*.{js,mjs}'
+      run: npx eslint --max-warnings 0 --no-warn-ignored {staged_files}
+    # Braucht Docker. Ein einmal gepushtes Passwort gilt in einem öffentlichen Repo als verloren.
+    - name: Geheimnisse
+      run: npm run --silent security:staged

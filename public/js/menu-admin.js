@@ -3,7 +3,7 @@
 
 import { esc, dateStr, addDays } from './util.js';
 import {
-  ALLERGENS, ADDITIVES, DIETS, TAGS, WEEKDAYS, tagLabel, allTags, MENU_LIMITS, formatPrice, offerLabel, validateMenu, emptyItem,
+  ALLERGENS, ADDITIVES, DIETS, WEEKDAYS, tagLabel, allTags, MENU_LIMITS, formatPrice, offerLabel, validateMenu, emptyItem,
 } from './menu.js';
 
 const $ = (s) => document.querySelector(s);
@@ -95,7 +95,7 @@ export function createMenuEditor(ctx) {
                 <button type="button" class="icon-btn" data-move-cat="${esc(c.id)}:1" ${ci === cats.length - 1 ? 'disabled' : ''} aria-label="Kategorie nach unten">↓</button>
                 <button type="button" class="btn ghost small" data-add-item="${esc(c.id)}">+ ${c.kind === 'drink' ? 'Getränk' : 'Gericht'}</button>
               </header>
-              ${items.map((it, i) => itemRow(it, all.indexOf(it), all.length)).join('') || '<p class="muted small mn-empty">Noch keine Einträge.</p>'}
+              ${items.map((it) => itemRow(it, all.indexOf(it), all.length)).join('') || '<p class="muted small mn-empty">Noch keine Einträge.</p>'}
             </section>`;
           })
           .join('') || '<p class="muted">Keine Treffer.</p>'

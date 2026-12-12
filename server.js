@@ -193,6 +193,8 @@ function serveStatic(req, res, url) {
   if (p === '/') p = '/index.html';
   if (p === '/admin') p = '/admin.html';
   if (p === '/platform') p = '/platform.html';
+  // Die nächste Zeile lässt nur Dateien unterhalb von public/ zu
+  // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
   const file = path.join(PUBLIC_DIR, path.normalize(p));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) throw new core.HttpError(403, 'Verboten.');
   fs.readFile(file, (err, data) => {
@@ -271,9 +273,13 @@ async function handleRequest(req, res) {
 }
 
 async function main() {
+  // Nur feste Dateinamen, siehe nächste Zeile
+  // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
   const mod = (f) => import(pathToFileURL(path.join(PUBLIC_DIR, 'js', f)).href);
   core = { ...(await mod('core.js')), ...(await mod('store-memory.js')) };
   store = await openStore();
+  // HTTPS übernimmt der vorgeschaltete Proxy bzw. Hoster
+  // nosemgrep: problem-based-packs.insecure-transport.js-node.using-http-server.using-http-server
   http.createServer(handleRequest).listen(PORT, () => {
     console.log(`tableturn läuft auf  http://localhost:${PORT}`);
     console.log(`Admin-Tool:          http://localhost:${PORT}/admin     (Demo-Restaurant, Startpasswort: ${ADMIN_PASSWORD === 'admin' ? 'admin' : '***'})`);
