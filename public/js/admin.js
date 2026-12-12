@@ -6,6 +6,8 @@ import { createKitchen } from './kitchen.js';
 import { createSettingsEditor } from './settings-admin.js';
 import { createDatabasePanel } from './database-admin.js';
 import { createMetrics } from './metrics-admin.js';
+import { createTeamEditor } from './team-admin.js';
+import { TAB_PERMISSIONS } from './permissions.js';
 import { dayHours, rangesLabel } from './settings.js';
 import { formatPrice, orderCount, orderSummary, orderListHtml, orderBreakdown, offerStatus } from './menu.js';
 
@@ -26,7 +28,8 @@ const TOKEN_KEY = `tt-admin-token:${tenantSlug()}`;
 
 const S = {
   token: sessionStorage.getItem(TOKEN_KEY),
-  me: null, // { slug, name, support, mustChangePassword }
+  me: null, // { slug, name, support, mustChangePassword, user: { id, username, name, owner }, permissions }
+  perms: new Set(), // Rechte des angemeldeten Kontos (Server prüft selbst, hier nur für die Anzeige)
   config: null,
   tables: [],
   floors: [],
@@ -38,6 +41,8 @@ const S = {
 };
 
 const eForm = $('#e-form');
+const can = (k) => S.perms.has(k);
+const tabAllowed = (tab) => (TAB_PERMISSIONS[tab] || []).some(can);
 
 // ------------------------------------------------------------ Allgemein
 
@@ -83,7 +88,9 @@ async function loadTables() {
 function showLogin(msg = '') {
   S.token = null;
   S.me = null;
+  S.perms = new Set();
   sessionStorage.removeItem(TOKEN_KEY);
+  $('#user-name').hidden = true;
   $('#app-view').hidden = true;
   $('#logout').hidden = true;
   $('#change-pw').hidden = true;
@@ -100,7 +107,10 @@ function showLogin(msg = '') {
 async function enterApp() {
   // Wer bin ich? (Firma, Support-Zugriff, muss das Startpasswort noch geändert werden?)
   S.me = await call('/api/admin/me');
+  S.perms = new Set(S.me.permissions);
   $('#restaurant-name').textContent = S.me.name;
+  $('#user-name').textContent = S.me.user.owner ? 'Hauptzugang (admin)' : `${S.me.user.name} (${S.me.user.username})`;
+  $('#user-name').hidden = S.me.support;
   $('#support-banner').hidden = !S.me.support;
   $('#support-name').textContent = `${S.me.name} (${S.me.slug})`;
   $('#change-pw').hidden = S.me.support;
@@ -113,7 +123,16 @@ async function enterApp() {
   $('#app-view').hidden = false;
   $('#logout').hidden = false;
   await loadTables();
-  await switchTab(S.tab);
+  // Nur Reiter zeigen, für die das Konto Rechte hat
+  for (const b of document.querySelectorAll('.tab')) b.hidden = !tabAllowed(b.dataset.tab);
+  const first = [...document.querySelectorAll('.tab')].find((b) => !b.hidden)?.dataset.tab;
+  $('#no-access').hidden = !!first;
+  $('#new-booking').hidden = !can('bookings.edit');
+  if (!first) {
+    for (const p of document.querySelectorAll('.tab-panel')) p.hidden = true;
+    return;
+  }
+  await switchTab(tabAllowed(S.tab) ? S.tab : first);
 }
 
 // ------------------------------------------------------------ Tabs
@@ -131,7 +150,12 @@ async function reloadCurrent() {
   else if (S.tab === 'design') await design.load();
   else if (S.tab === 'menu') await menuEditor.load();
   else if (S.tab === 'kitchen') await kitchen.load(() => S.tables);
-  else if (S.tab === 'settings') await Promise.all([settingsEditor.load(), dbPanel.load()]);
+  else if (S.tab === 'settings') {
+    // Einstellungen und Datenbank-Server sind getrennte Rechte
+    for (const el of [$('#st-form'), $('.st-toolbar')]) el.hidden = !can('settings.edit');
+    $('#st-db').hidden = !can('database.manage');
+    await Promise.all([can('settings.edit') && settingsEditor.load(), can('database.manage') && dbPanel.load()]);
+  } else if (S.tab === 'team') await team.load();
   else if (S.tab === 'stats') await metrics.load();
   else await editor.load();
 }
@@ -257,6 +281,7 @@ let settingsEditor;
 let dbPanel; // Datenbank-Server des Restaurants (Reiter „Einstellungen“)
 let kitchen;
 let metrics;
+let team; // Mitarbeiter und Rollen (team-admin.js)
 
 // ------------------------------------------------------------ Buchung bearbeiten
 
@@ -281,13 +306,17 @@ function openEdit(booking, defaults = {}) {
           .join('')
       : S.tables.map(opt).join('');
   for (const k of ['tableId', 'date', 'start', 'end', 'guests', 'firstName', 'lastName', 'email']) eForm[k].value = b[k] ?? '';
+  // ohne Recht „Buchungen ändern“ nur ansehen
+  const readOnly = !can('bookings.edit');
+  for (const el of eForm.querySelectorAll('input, select')) el.disabled = readOnly;
+  eForm.querySelector('[type=submit]').hidden = readOnly;
   setEditHours();
 
   $('#e-title').textContent = booking ? 'Buchung bearbeiten' : 'Neue Buchung';
   $('#e-sub').innerHTML = booking
     ? `Code <code>${esc(booking.code)}</code> · erstellt ${esc(new Date(booking.createdAt).toLocaleString('de-DE'))}${booking.updatedAt ? ` · geändert ${esc(new Date(booking.updatedAt).toLocaleString('de-DE'))}` : ''}`
     : 'Wird direkt im System angelegt.';
-  $('#e-delete').hidden = !booking;
+  $('#e-delete').hidden = !booking || !can('bookings.delete');
   $('#e-order').innerHTML = booking?.order
     ? `<div class="e-order">
         <div class="cart-head"><b>🍽 Vorbestellung</b><span class="muted small">fertig zur Ankunft um ${esc(booking.start)} Uhr</span></div>
@@ -296,7 +325,7 @@ function openEdit(booking, defaults = {}) {
         <div class="cart-total"><span>${orderBreakdown(booking.order)} · zahlbar vor Ort</span><b>${formatPrice(booking.order.total)}</b></div>
       </div>`
     : '';
-  if (!booking) {
+  if (!booking && !readOnly) {
     // Neue Buchung (z. B. telefonisch): Vorbestellung direkt miterfassen
     S.newOrder = { items: new Map(), note: '', menu: null };
     call('/api/menu')
@@ -309,7 +338,7 @@ function openEdit(booking, defaults = {}) {
   }
   showEditError('');
   $('#edit-modal').hidden = false;
-  (booking ? eForm.start : eForm.firstName).focus();
+  if (!readOnly) (booking ? eForm.start : eForm.firstName).focus();
 }
 
 /** Bestellformular für neue Buchungen. Admins dürfen auch außerhalb der Angebotszeit eintragen – Hinweis statt Sperre. */
@@ -383,7 +412,7 @@ function bindEvents() {
   $('#login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      const { token } = await api('/api/admin/login', { method: 'POST', body: { password: e.target.password.value } });
+      const { token } = await api('/api/admin/login', { method: 'POST', body: { username: e.target.username.value.trim(), password: e.target.password.value } });
       S.token = token;
       sessionStorage.setItem(TOKEN_KEY, token);
       e.target.reset();
@@ -459,7 +488,7 @@ function bindEvents() {
   $('#gantt').addEventListener('pointerdown', (e) => {
     dragged = false;
     const blk = e.target.closest('.g-blk');
-    if (!blk || e.button !== 0) return;
+    if (!blk || e.button !== 0 || !can('bookings.edit')) return;
     const b = findBooking(blk.dataset.id);
     // Modus nach Position: Randzone (max. 10 px, bei kurzen Blöcken je ein Drittel) = Dauer ändern, Mitte = verschieben
     const br = blk.getBoundingClientRect();
@@ -519,7 +548,7 @@ function bindEvents() {
     const blk = e.target.closest('.g-blk');
     if (blk) return openEdit(findBooking(blk.dataset.id));
     const track = e.target.closest('.g-track[data-table]');
-    if (!track) return;
+    if (!track || !can('bookings.edit')) return;
     const r = track.getBoundingClientRect();
     const m = openMin() + ((e.clientX - r.left) / r.width) * (closeMin() - openMin());
     // Zeitfenster an der Klickposition (in einer Pause: das nächste danach, sonst das letzte)
@@ -616,7 +645,7 @@ function openPasswordDialog({ forced = false } = {}) {
   $('#pw-error').hidden = true;
   $('#pw-close').hidden = forced;
   $('#pw-sub').textContent = forced
-    ? 'Sie sind mit einem Startpasswort von tableturn angemeldet. Bitte legen Sie jetzt Ihr eigenes Passwort fest.'
+    ? `Sie sind mit einem Startpasswort ${S.me?.user?.owner === false ? 'Ihrer Restaurantleitung' : 'von tableturn'} angemeldet. Bitte legen Sie jetzt Ihr eigenes Passwort fest.`
     : 'Danach werden alle anderen angemeldeten Geräte abgemeldet.';
   $('#pw-modal').hidden = false;
   $('#pw-form').current.focus();
@@ -668,6 +697,7 @@ async function init() {
       $('#restaurant-name').textContent = theme.brand.name;
     },
   });
+  team = createTeamEditor({ call, toast, me: () => S.me });
   bindEvents();
 
   if (S.token) {

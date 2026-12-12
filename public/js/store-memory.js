@@ -3,8 +3,8 @@
 // konfiguriert ist (Datei data/db.json). Gleiche Schnittstelle wie store-mysql.js – siehe docs/architektur.md.
 //
 // Dokument: { tenants: [{ id, slug, status, createdAt, passwordHash, mustChangePassword,
-//             data: { floors, tables, bookings, menu, theme, settings, customers, accounts, reports, metafields, events } }],
-//             sessions: { [token]: { role, tenantId, customerId, via, exp } }, seq }
+//             data: { floors, tables, bookings, menu, theme, settings, customers, accounts, reports, metafields, events, roles, staff } }],
+//             sessions: { [token]: { role, tenantId, customerId, staffId, via, exp } }, seq }
 
 import { migrateRoot } from './core.js';
 import { normalizeTheme } from './theme.js';
@@ -35,7 +35,7 @@ export function createMemoryStore(root, { onChange = () => {}, hashPassword, def
   root.sessions ||= {};
   root.seq ||= 1;
   for (const t of root.tenants) {
-    for (const k of ['customers', 'accounts', 'reports', 'metafields', 'events']) t.data[k] ||= [];
+    for (const k of ['customers', 'accounts', 'reports', 'metafields', 'events', 'roles', 'staff']) t.data[k] ||= [];
   }
 
   const tenantById = (id) => root.tenants.find((t) => t.id === id);
@@ -66,7 +66,7 @@ export function createMemoryStore(root, { onChange = () => {}, hashPassword, def
       return row(id ? tenantById(id) : slug ? root.tenants.find((t) => t.slug === slug) : root.tenants[0]) || null;
     },
     async createTenant(t, d) {
-      root.tenants.push({ ...t, data: { customers: [], accounts: [], reports: [], metafields: [], events: [], ...clone(d) } });
+      root.tenants.push({ ...t, data: { customers: [], accounts: [], reports: [], metafields: [], events: [], roles: [], staff: [], ...clone(d) } });
       changed();
     },
     async updateTenant(id, patch) {
@@ -113,19 +113,64 @@ export function createMemoryStore(root, { onChange = () => {}, hashPassword, def
     },
     async getSession(token) {
       const s = root.sessions[token];
-      if (s && s.exp > Date.now()) return { role: s.role, tenantId: s.tenantId ?? null, customerId: s.customerId ?? null, via: s.via ?? null };
+      if (s && s.exp > Date.now()) return { role: s.role, tenantId: s.tenantId ?? null, customerId: s.customerId ?? null, staffId: s.staffId ?? null, via: s.via ?? null };
       return null;
     },
     async deleteSession(token) {
       delete root.sessions[token];
       changed();
     },
-    /** Admin-Sitzungen einer Firma beenden (Support nur mit includeSupport) – oder mit customerId die eines Gastkontos. */
-    async revokeSessions(tenantId, { includeSupport = false, customerId } = {}) {
+    /**
+     * Admin-Sitzungen einer Firma beenden (Support nur mit includeSupport) – oder mit customerId die eines Gastkontos.
+     * staffId: weggelassen = alle Admin-Sitzungen, null = nur Hauptzugang, Id = nur dieses Mitarbeiter-Konto.
+     */
+    async revokeSessions(tenantId, { includeSupport = false, customerId, staffId } = {}) {
       for (const [k, s] of Object.entries(root.sessions)) {
         if (s.tenantId !== tenantId) continue;
-        if (customerId ? s.role === 'customer' && s.customerId === customerId : s.role === 'tenant' && (includeSupport || s.via !== 'platform')) delete root.sessions[k];
+        const admin = s.role === 'tenant' && (includeSupport || s.via !== 'platform') && (staffId === undefined || (s.staffId ?? null) === staffId);
+        if (customerId ? s.role === 'customer' && s.customerId === customerId : admin) delete root.sessions[k];
       }
+      changed();
+    },
+
+    // ---------------------------------------------------------- Mitarbeiter-Konten und Rollen
+    async listRoles(tid) {
+      return clone(data(tid).roles).sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
+    },
+    async saveRole(tid, r) {
+      const d = data(tid);
+      const old = d.roles.find((x) => x.id === r.id);
+      if (old) Object.assign(old, { name: r.name, permissions: clone(r.permissions) });
+      else d.roles.push({ id: r.id, name: r.name, permissions: clone(r.permissions), createdAt: new Date().toISOString() });
+      changed();
+    },
+    async deleteRole(tid, id) {
+      const d = data(tid);
+      d.roles = d.roles.filter((r) => r.id !== id);
+      for (const a of d.staff) a.roleIds = a.roleIds.filter((r) => r !== id); // wie ON DELETE CASCADE
+      changed();
+    },
+    async listStaff(tid) {
+      return data(tid)
+        .staff.map(({ passwordHash, ...a }) => ({ ...clone(a), roleIds: [...a.roleIds].sort() }))
+        .sort((a, b) => a.name.localeCompare(b.name) || a.username.localeCompare(b.username));
+    },
+    async getStaff(tid, { id, username }) {
+      const a = data(tid).staff.find((x) => (id ? x.id === id : x.username === username));
+      return a ? { ...clone(a), roleIds: [...a.roleIds].sort() } : null;
+    },
+    async saveStaff(tid, a) {
+      const d = data(tid);
+      const roleIds = a.roleIds.filter((r) => d.roles.some((x) => x.id === r));
+      const row = { id: a.id, username: a.username, name: a.name, roleIds, active: !!a.active, mustChangePassword: !!a.mustChangePassword, lastLoginAt: a.lastLoginAt || null, passwordHash: a.passwordHash };
+      const i = d.staff.findIndex((x) => x.id === a.id);
+      if (i === -1) d.staff.push({ ...row, createdAt: a.createdAt || new Date().toISOString() });
+      else d.staff[i] = { ...d.staff[i], ...row };
+      changed();
+    },
+    async deleteStaff(tid, id) {
+      const d = data(tid);
+      d.staff = d.staff.filter((a) => a.id !== id);
       changed();
     },
 

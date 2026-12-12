@@ -339,6 +339,35 @@ async function createMysqlStore(url, options = {}) {
         part.map((e) => [t.id, e.topic, e.subjectType, e.subjectId || '', e.actor, e.payload ? JSON.stringify(e.payload) : null, sqlDate(e.createdAt)]),
       ]);
     }
+    for (const r of d.roles || []) await db.query('INSERT INTO staff_roles (tenant_id, id, name, permissions, created_at) VALUES (?, ?, ?, ?, ?)', [t.id, r.id, r.name, JSON.stringify(r.permissions), sqlDate(r.createdAt || new Date().toISOString())]);
+    for (const a of d.staff || []) await writeStaff(db, t.id, a, true);
+  }
+
+  /** Mitarbeiter-Konto mit Rollen schreiben (isNew = INSERT, sonst UPDATE). */
+  async function writeStaff(db, tid, a, isNew) {
+    const vals = [a.username, a.name, a.passwordHash, !!a.active, !!a.mustChangePassword, sqlDate(a.lastLoginAt)];
+    if (isNew) await db.query('INSERT INTO staff_accounts (username, display_name, password_hash, active, must_change_password, last_login_at, tenant_id, id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [...vals, tid, a.id, sqlDate(a.createdAt || new Date().toISOString())]);
+    else await db.query('UPDATE staff_accounts SET username = ?, display_name = ?, password_hash = ?, active = ?, must_change_password = ?, last_login_at = ? WHERE tenant_id = ? AND id = ?', [...vals, tid, a.id]);
+    await db.query('DELETE FROM staff_account_roles WHERE tenant_id = ? AND account_id = ?', [tid, a.id]);
+    if (a.roleIds.length) await db.query('INSERT INTO staff_account_roles (tenant_id, account_id, role_id) VALUES ?', [a.roleIds.map((r) => [tid, a.id, r])]);
+  }
+
+  /** Mitarbeiter lesen (where = 'AND …'); mit Passwort-Hash nur für die Anmeldung. */
+  async function readStaff(db, tid, where = '', params = [], withHash = false) {
+    const list = await rows(db, `SELECT * FROM staff_accounts WHERE tenant_id = ? ${where} ORDER BY display_name, username`, [tid, ...params]);
+    if (!list.length) return [];
+    const links = await rows(db, 'SELECT account_id, role_id FROM staff_account_roles WHERE tenant_id = ? AND account_id IN (?) ORDER BY role_id', [tid, list.map((a) => a.id)]);
+    return list.map((a) => ({
+      id: a.id,
+      username: a.username,
+      name: a.display_name,
+      roleIds: links.filter((l) => l.account_id === a.id).map((l) => l.role_id),
+      active: bool(a.active),
+      mustChangePassword: bool(a.must_change_password),
+      lastLoginAt: iso(a.last_login_at),
+      createdAt: iso(a.created_at),
+      ...(withHash ? { passwordHash: a.password_hash } : {}),
+    }));
   }
 
   const tenantRow = (t) => t && { id: t.id, slug: t.slug, name: t.name, status: t.status, createdAt: iso(t.created_at), passwordHash: t.password_hash, mustChangePassword: bool(t.must_change_password) };
@@ -412,6 +441,8 @@ async function createMysqlStore(url, options = {}) {
         reports: await this.listReports(tid),
         metafields: metafields.map((m) => ({ ownerType: m.owner_type, ownerId: m.owner_id, namespace: m.namespace, key: m.key, type: m.type, value: m.value })),
         events: events.map((e) => ({ topic: e.topic, subjectType: e.subject_type, subjectId: e.subject_id, actor: e.actor, payload: json(e.payload), createdAt: iso(e.created_at) })),
+        roles: await this.listRoles(tid),
+        staff: await readStaff(pool, tid, '', [], true),
       };
     },
     /** Daten einer vorhandenen Firma schreiben (Firmenliste bleibt). */
@@ -420,7 +451,7 @@ async function createMysqlStore(url, options = {}) {
     deleteTenantData: (tid) =>
       tx(async (db) => {
         await db.query('DELETE FROM bookings WHERE tenant_id = ?', [tid]); // zuerst: verweist auf Tische, Gäste, Konten
-        for (const table of ['customers', 'floors', 'menu_categories', 'tenant_settings', 'opening_days', 'closures', 'themes', 'saved_reports', 'metafields', 'events']) {
+        for (const table of ['customers', 'floors', 'menu_categories', 'tenant_settings', 'opening_days', 'closures', 'themes', 'saved_reports', 'metafields', 'events', 'staff_accounts', 'staff_roles']) {
           await db.query(`DELETE FROM ${table} WHERE tenant_id = ?`, [tid]); // abhängige Tabellen per CASCADE
         }
       }),
@@ -492,21 +523,53 @@ async function createMysqlStore(url, options = {}) {
     // ---------------------------------------------------------- Sitzungen (Token nur als SHA-256 gespeichert)
     async createSession(token, info, expiresAt) {
       await pool.query('DELETE FROM sessions WHERE expires_at < NOW(3) LIMIT 100'); // Aufräumen nebenbei
-      await pool.query('INSERT INTO sessions (token_hash, role, tenant_id, customer_id, via, expires_at) VALUES (?, ?, ?, ?, ?, ?)', [
-        hashToken(token), info.role, info.tenantId || null, info.customerId || null, info.via || null, sqlDate(expiresAt.toISOString()),
+      await pool.query('INSERT INTO sessions (token_hash, role, tenant_id, customer_id, staff_id, via, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+        hashToken(token), info.role, info.tenantId || null, info.customerId || null, info.staffId || null, info.via || null, sqlDate(expiresAt.toISOString()),
       ]);
     },
     async getSession(token) {
-      const [s] = await rows(pool, 'SELECT role, tenant_id, customer_id, via FROM sessions WHERE token_hash = ? AND expires_at > NOW(3)', [hashToken(token)]);
-      return s ? { role: s.role, tenantId: s.tenant_id, customerId: s.customer_id, via: s.via } : null;
+      const [s] = await rows(pool, 'SELECT role, tenant_id, customer_id, staff_id, via FROM sessions WHERE token_hash = ? AND expires_at > NOW(3)', [hashToken(token)]);
+      return s ? { role: s.role, tenantId: s.tenant_id, customerId: s.customer_id, staffId: s.staff_id, via: s.via } : null;
     },
     async deleteSession(token) {
       await pool.query('DELETE FROM sessions WHERE token_hash = ?', [hashToken(token)]);
     },
-    /** Admin-Sitzungen einer Firma beenden (Support nur mit includeSupport) – oder mit customerId die eines Gastkontos. */
-    async revokeSessions(tenantId, { includeSupport = false, customerId } = {}) {
+    /**
+     * Admin-Sitzungen einer Firma beenden (Support nur mit includeSupport) – oder mit customerId die eines Gastkontos.
+     * staffId: weggelassen = alle Admin-Sitzungen, null = nur Hauptzugang, Id = nur dieses Mitarbeiter-Konto.
+     */
+    async revokeSessions(tenantId, { includeSupport = false, customerId, staffId } = {}) {
       if (customerId) return void (await pool.query("DELETE FROM sessions WHERE tenant_id = ? AND role = 'customer' AND customer_id = ?", [tenantId, customerId]));
-      await pool.query(`DELETE FROM sessions WHERE tenant_id = ? AND role = 'tenant'${includeSupport ? '' : ' AND via IS NULL'}`, [tenantId]);
+      const who = staffId === undefined ? '' : staffId === null ? ' AND staff_id IS NULL' : ' AND staff_id = ?';
+      await pool.query(`DELETE FROM sessions WHERE tenant_id = ? AND role = 'tenant'${includeSupport ? '' : ' AND via IS NULL'}${who}`, staffId ? [tenantId, staffId] : [tenantId]);
+    },
+
+    // ---------------------------------------------------------- Mitarbeiter-Konten und Rollen
+    async listRoles(tid) {
+      const list = await rows(pool, 'SELECT id, name, permissions, created_at FROM staff_roles WHERE tenant_id = ? ORDER BY name, id', [tid]);
+      return list.map((r) => ({ id: r.id, name: r.name, permissions: json(r.permissions) || [], createdAt: iso(r.created_at) }));
+    },
+    async saveRole(tid, r) {
+      const [old] = await rows(pool, 'SELECT 1 FROM staff_roles WHERE tenant_id = ? AND id = ?', [tid, r.id]);
+      if (old) await pool.query('UPDATE staff_roles SET name = ?, permissions = ? WHERE tenant_id = ? AND id = ?', [r.name, JSON.stringify(r.permissions), tid, r.id]);
+      else await pool.query('INSERT INTO staff_roles (tenant_id, id, name, permissions) VALUES (?, ?, ?, ?)', [tid, r.id, r.name, JSON.stringify(r.permissions)]);
+    },
+    async deleteRole(tid, id) {
+      await pool.query('DELETE FROM staff_roles WHERE tenant_id = ? AND id = ?', [tid, id]); // Zuordnungen per CASCADE
+    },
+    listStaff: (tid) => readStaff(pool, tid),
+    /** Ein Konto über id oder username – mit Passwort-Hash; null = keins. */
+    async getStaff(tid, { id, username }) {
+      return (await readStaff(pool, tid, id ? 'AND id = ?' : 'AND username = ?', [id || username], true))[0] || null;
+    },
+    /** Konto anlegen oder ändern (vollständiges Objekt inkl. passwordHash und roleIds). */
+    saveStaff: (tid, a) =>
+      tx(async (db) => {
+        const [old] = await rows(db, 'SELECT 1 FROM staff_accounts WHERE tenant_id = ? AND id = ? FOR UPDATE', [tid, a.id]);
+        await writeStaff(db, tid, a, !old);
+      }),
+    async deleteStaff(tid, id) {
+      await pool.query('DELETE FROM staff_accounts WHERE tenant_id = ? AND id = ?', [tid, id]); // Zuordnungen per CASCADE
     },
 
     // ---------------------------------------------------------- Gastkonten

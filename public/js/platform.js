@@ -145,7 +145,7 @@ function showSecret(t, password, title) {
   const row = (label, value) => `
     <label>${label}<span class="copy-row"><input readonly value="${esc(value)}"><button type="button" class="btn ghost small" data-copy>Kopieren</button></span></label>`;
   $('#s-title').textContent = title;
-  $('#s-body').innerHTML = row('Admin-Panel', origin + tenantUrl('admin.html', t.slug)) + row('Buchungsseite', origin + tenantUrl('index.html', t.slug)) + row('Startpasswort', password);
+  $('#s-body').innerHTML = row('Admin-Panel', origin + tenantUrl('admin.html', t.slug)) + row('Buchungsseite', origin + tenantUrl('index.html', t.slug)) + row('Benutzername (Hauptzugang)', 'admin') + row('Startpasswort', password);
   $('#s-modal').hidden = false;
 }
 

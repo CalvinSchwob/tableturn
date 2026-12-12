@@ -24,8 +24,8 @@ const net = require('net');
 const { createMysqlStore } = require('./store-mysql');
 
 // Daten einer Firma (erster Parameter = Firmen-ID)
-const DATA_READ = ['getSettings', 'getTheme', 'getMenu', 'getFloorplan', 'listBookings', 'getBooking', 'findBooking', 'listCustomers', 'getAccount', 'listReports', 'listMetafields', 'listEvents', 'exportTenant'];
-const DATA_WRITE = ['saveSettings', 'saveTheme', 'saveMenu', 'saveFloorplan', 'saveTable', 'deleteTable', 'saveBooking', 'deleteBooking', 'createAccount', 'updateAccount', 'saveReport', 'deleteReport', 'setMetafield', 'deleteMetafield', 'addEvent'];
+const DATA_READ = ['getSettings', 'getTheme', 'getMenu', 'getFloorplan', 'listBookings', 'getBooking', 'findBooking', 'listCustomers', 'getAccount', 'listReports', 'listMetafields', 'listEvents', 'exportTenant', 'listRoles', 'listStaff', 'getStaff'];
+const DATA_WRITE = ['saveSettings', 'saveTheme', 'saveMenu', 'saveFloorplan', 'saveTable', 'deleteTable', 'saveBooking', 'deleteBooking', 'createAccount', 'updateAccount', 'saveReport', 'deleteReport', 'setMetafield', 'deleteMetafield', 'addEvent', 'saveRole', 'deleteRole', 'saveStaff', 'deleteStaff'];
 // Firmenliste und Anmeldungen (immer Standard-Server); Schreiben ist während eines Server-Umzugs gesperrt
 const MAIN_WRITE = ['createTenant', 'updateTenant', 'deleteTenant', 'createSession', 'deleteSession', 'revokeSessions'];
 

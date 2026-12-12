@@ -12,6 +12,7 @@
     <span class="restaurant" id="restaurant-name"></span>
     <nav>
       <a href="./" id="booking-link" target="_blank" rel="noopener">Buchungsansicht ↗</a>
+      <span class="user-chip" id="user-name" hidden></span>
       <button type="button" id="change-pw" class="btn ghost small" hidden>Passwort ändern</button>
       <button type="button" id="logout" class="btn ghost small" hidden>Abmelden</button>
     </nav>
@@ -27,10 +28,11 @@
     <section id="login-view" class="card login" hidden>
       <h2>Admin-Anmeldung</h2>
       <form id="login-form">
+        <label>Benutzername<input name="username" autocomplete="username" placeholder="admin" spellcheck="false" autocapitalize="none"><small class="muted">leer lassen für den Hauptzugang des Restaurants</small></label>
         <label>Passwort<input type="password" name="password" required autocomplete="current-password"></label>
         <div class="form-error" id="login-error" hidden></div>
         <button class="btn primary block" type="submit">Anmelden</button>
-        <p class="muted small" id="login-hint">Demo-Restaurant: Passwort <code>admin</code>. Neue Restaurants erhalten ihr Startpasswort von tableturn.</p>
+        <p class="muted small" id="login-hint">Demo-Restaurant: Passwort <code>admin</code>. Neue Restaurants erhalten ihr Startpasswort von tableturn, Mitarbeiter ihren Zugang von der Restaurantleitung.</p>
       </form>
     </section>
 
@@ -44,7 +46,9 @@
         <button type="button" class="tab" data-tab="tables">Grundriss-Editor <i class="dirty-dot" id="tab-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
         <button type="button" class="tab" data-tab="design">Design <i class="dirty-dot" id="tab-design-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
         <button type="button" class="tab" data-tab="settings">Einstellungen <i class="dirty-dot" id="tab-settings-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
+        <button type="button" class="tab" data-tab="team">Team</button>
       </nav>
+      <div class="card hint" id="no-access" hidden>Ihrem Konto ist noch keine Rolle mit Rechten zugewiesen. Bitte wenden Sie sich an Ihre Restaurantleitung.</div>
 
       <!-- Belegungsplan (Gantt) -->
       <div class="tab-panel" id="tab-plan">
@@ -192,6 +196,25 @@
         <section class="card db-panel" id="st-db"></section>
       </div>
 
+      <!-- Team: Mitarbeiter-Konten und Rollen (team-admin.js) -->
+      <div class="tab-panel" id="tab-team" hidden>
+        <section class="card">
+          <div class="ed-toolbar"><h3 class="grow">Mitarbeiter</h3><button type="button" class="btn primary" id="team-new-staff">+ Mitarbeiter anlegen</button></div>
+          <p class="muted small">Jeder Mitarbeiter meldet sich mit eigenem Benutzernamen an. Was er sehen und ändern darf, bestimmen seine Rollen.</p>
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th>Name</th><th>Benutzername</th><th>Rollen</th><th>Status</th><th>Letzte Anmeldung</th><th></th></tr></thead>
+              <tbody id="team-staff"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="card">
+          <div class="ed-toolbar"><h3 class="grow">Rollen und Rechte</h3><button type="button" class="btn primary" id="team-new-role">+ Rolle anlegen</button></div>
+          <p class="muted small">Eine Rolle bündelt Rechte. Hat ein Konto mehrere Rollen, gelten alle ihre Rechte zusammen. Änderungen wirken sofort, auch bei angemeldeten Mitarbeitern.</p>
+          <div class="table-wrap" id="team-roles"></div>
+        </section>
+      </div>
+
       <!-- Grundriss-Editor -->
       <div class="tab-panel" id="tab-tables" hidden>
         <div class="tables-layout">
@@ -302,6 +325,55 @@
         <div class="form-error" id="e-error" hidden></div>
         <div class="form-actions">
           <button type="button" class="btn danger" id="e-delete">Löschen</button>
+          <span class="grow"></span>
+          <button type="button" class="btn ghost" data-close>Abbrechen</button>
+          <button type="submit" class="btn primary">Speichern</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Mitarbeiter-Konto anlegen/bearbeiten -->
+  <div class="modal-backdrop" id="staff-modal" hidden>
+    <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="sf-title">
+      <header class="modal-head">
+        <div><h2 id="sf-title">Mitarbeiter</h2><p class="muted" id="sf-sub"></p></div>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </header>
+      <form class="modal-body m-form" id="sf-form" novalidate>
+        <label>Name<input name="name" required maxlength="80" autocomplete="off" placeholder="z. B. Anna Kellner"></label>
+        <label>Benutzername<input name="username" required maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="z. B. anna.k"><small class="muted">zum Anmelden · 2–40 Zeichen: a–z, 0–9, Punkt, Binde- und Unterstrich · später nicht änderbar</small></label>
+        <fieldset class="team-fieldset"><legend>Rollen</legend><div class="check-grid" id="sf-roles"></div></fieldset>
+        <label class="check" id="sf-active-row"><input type="checkbox" name="active"> Konto aktiv – deaktivierte Konten können sich nicht anmelden</label>
+        <div class="hint" id="sf-secret" hidden></div>
+        <div class="form-error" id="sf-error" hidden></div>
+        <div class="form-actions wrap">
+          <button type="button" class="btn danger" id="sf-delete">Löschen</button>
+          <button type="button" class="btn ghost" id="sf-reset">Passwort zurücksetzen</button>
+          <span class="grow"></span>
+          <button type="button" class="btn ghost" data-close>Schließen</button>
+          <button type="submit" class="btn primary" id="sf-save">Speichern</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Rolle anlegen/bearbeiten -->
+  <div class="modal-backdrop" id="role-modal" hidden>
+    <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="rf-title">
+      <header class="modal-head">
+        <div><h2 id="rf-title">Rolle</h2><p class="muted" id="rf-sub"></p></div>
+        <button type="button" class="icon-btn" data-close aria-label="Schließen">✕</button>
+      </header>
+      <form class="modal-body m-form" id="rf-form" novalidate>
+        <div class="row2">
+          <label>Name der Rolle<input name="name" required maxlength="40" autocomplete="off" placeholder="z. B. Service"></label>
+          <label id="rf-template-row">Vorlage<select id="rf-template"></select></label>
+        </div>
+        <div id="rf-perms"></div>
+        <div class="form-error" id="rf-error" hidden></div>
+        <div class="form-actions wrap">
+          <button type="button" class="btn danger" id="rf-delete">Löschen</button>
           <span class="grow"></span>
           <button type="button" class="btn ghost" data-close>Abbrechen</button>
           <button type="submit" class="btn primary">Speichern</button>
