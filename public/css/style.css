@@ -335,6 +335,13 @@ input:disabled, input[readonly] { background: #f3f5f8; color: var(--muted); }
   background: var(--accent-soft); color: var(--navy); border: 1px solid #a9c4f7; border-left: 4px solid var(--accent); border-radius: 6px;
 }
 .g-blk:hover { background: #d4e3ff; }
+.g-blk { cursor: grab; touch-action: none; user-select: none; }
+.g-blk.dragging { cursor: grabbing; z-index: 3; opacity: .85; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+/* Griffe zum Ändern der Dauer (linker/rechter Rand) */
+.g-rs { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.g-rs.l { left: 0; }
+.g-rs.r { right: 0; }
+.g-blk:hover .g-rs.r { background: linear-gradient(90deg, transparent 2px, var(--accent) 2px 4px, transparent 4px); }
 
 /* Listen-Tabelle */
 .table-wrap { overflow-x: auto; }

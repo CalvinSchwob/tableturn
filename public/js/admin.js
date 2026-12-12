@@ -185,8 +185,8 @@ function renderGantt() {
       const a = toMin(b.start);
       const e = toMin(b.end);
       html += `<button type="button" class="g-blk" data-id="${b.id}" style="left:${pct(a)};width:calc(${pct(e)} - ${pct(a)})"
-          title="${esc(`${b.start}–${b.end} · ${b.firstName} ${b.lastName} · ${b.guests} Pers. · ${b.email}`)}">
-          <b>${esc(b.start)}–${esc(b.end)}</b> ${esc(b.lastName)} (${b.guests})${b.order ? ` <span class="g-order" title="${esc(orderSummary(b.order))}">🍽 ${orderCount(b.order)}</span>` : ''}</button>`;
+          title="${esc(`${b.start}–${b.end} · ${b.firstName} ${b.lastName} · ${b.guests} Pers. · ${b.email}\nZiehen: verschieben · Ränder ziehen: Dauer ändern · Klick: bearbeiten`)}">
+          <span class="g-rs l" aria-hidden="true"></span><span class="g-rs r" aria-hidden="true"></span><b>${esc(b.start)}–${esc(b.end)}</b> ${esc(b.lastName)} (${b.guests})${b.order ? ` <span class="g-order" title="${esc(orderSummary(b.order))}">🍽 ${orderCount(b.order)}</span>` : ''}</button>`;
     }
     html += `</div></div>`;
   }
@@ -450,7 +450,72 @@ function bindEvents() {
   $('#day-next').addEventListener('click', () => setPlanDate(dateStr(addDays(parseDate(S.planDate), 1))));
   $('#day-today').addEventListener('click', () => setPlanDate(dateStr()));
   $('#new-booking').addEventListener('click', () => openEdit(null));
+  // Buchungen per Drag & Drop verschieben (auch auf einen anderen Tisch), an den Rändern die Dauer ändern.
+  // Gesendet werden nur Tisch, Start und Ende – der Server übernimmt alle übrigen Daten der Buchung.
+  const SNAP = 15; // Minuten-Raster beim Ziehen
+  const MIN_LEN = 30; // kürzeste Dauer beim Ziehen am Rand (kürzere Buchungen werden nicht weiter verkürzt)
+  let drag = null;
+  let dragged = false; // unterdrückt den Klick (Dialog/neue Buchung) direkt nach einem Ziehen
+  $('#gantt').addEventListener('pointerdown', (e) => {
+    dragged = false;
+    const blk = e.target.closest('.g-blk');
+    if (!blk || e.button !== 0) return;
+    const b = findBooking(blk.dataset.id);
+    // Modus nach Position: Randzone (max. 10 px, bei kurzen Blöcken je ein Drittel) = Dauer ändern, Mitte = verschieben
+    const br = blk.getBoundingClientRect();
+    const off = e.clientX - br.left;
+    const edge = Math.min(10, br.width / 3);
+    drag = {
+      blk, b, x: e.clientX, y: e.clientY, moved: false,
+      mode: off >= br.width - edge ? 'r' : off <= edge ? 'l' : 'move',
+      w: blk.parentElement.getBoundingClientRect().width, open: openMin(), close: closeMin(),
+      start: toMin(b.start), end: toMin(b.end), tableId: b.tableId,
+    };
+    blk.setPointerCapture(e.pointerId);
+  });
+  $('#gantt').addEventListener('pointermove', (e) => {
+    const d = drag;
+    if (!d || (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4)) return;
+    d.moved = true;
+    d.blk.classList.add('dragging');
+    const dm = Math.round((((e.clientX - d.x) / d.w) * (d.close - d.open)) / SNAP) * SNAP;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    let s = toMin(d.b.start);
+    let en = toMin(d.b.end);
+    if (d.mode === 'move') {
+      s = clamp(s + dm, d.open, d.close - (en - s));
+      en = s + (toMin(d.b.end) - toMin(d.b.start));
+      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.g-track[data-table]');
+      if (over && over !== d.blk.parentElement) over.append(d.blk);
+      d.tableId = d.blk.parentElement.dataset.table;
+    } else if (d.mode === 'l') s = clamp(s + dm, d.open, en - MIN_LEN);
+    else en = clamp(en + dm, s + MIN_LEN, d.close);
+    d.start = s;
+    d.end = en;
+    const pct = (m) => `${(((m - d.open) / (d.close - d.open)) * 100).toFixed(3)}%`;
+    d.blk.style.left = pct(s);
+    d.blk.style.width = `calc(${pct(en)} - ${pct(s)})`;
+    d.blk.querySelector('b').textContent = `${fromMin(s)}–${fromMin(en)}`;
+  });
+  const endDrag = async () => {
+    const d = drag;
+    drag = null;
+    if (!d?.moved) return;
+    dragged = true;
+    const { b } = d;
+    if (d.start === toMin(b.start) && d.end === toMin(b.end) && d.tableId === b.tableId) return d.blk.classList.remove('dragging');
+    try {
+      await call(`/api/admin/bookings/${b.id}`, { method: 'PUT', body: { tableId: d.tableId, start: fromMin(d.start), end: fromMin(d.end) } });
+      toast(d.mode === 'move' ? `Buchung ${b.lastName} verschoben.` : `Dauer geändert: ${fromMin(d.start)}–${fromMin(d.end)} Uhr.`);
+    } catch (err) {
+      toast(err.message, 'error', 6000); // z. B. Überschneidung oder zu wenige Plätze – Plan zeigt wieder den alten Stand
+    }
+    await loadPlan();
+  };
+  $('#gantt').addEventListener('pointerup', endDrag);
+  $('#gantt').addEventListener('pointercancel', endDrag);
   $('#gantt').addEventListener('click', (e) => {
+    if (dragged) return (dragged = false);
     const blk = e.target.closest('.g-blk');
     if (blk) return openEdit(findBooking(blk.dataset.id));
     const track = e.target.closest('.g-track[data-table]');
@@ -616,7 +681,7 @@ async function init() {
 
   // Belegungsplan regelmäßig aktualisieren (neue Online-Buchungen)
   setInterval(() => {
-    if (S.token && $('#edit-modal').hidden && S.tab === 'plan') loadPlan().catch(() => {});
+    if (S.token && $('#edit-modal').hidden && S.tab === 'plan' && !document.querySelector('.g-blk.dragging')) loadPlan().catch(() => {});
   }, 30_000);
 }
 
