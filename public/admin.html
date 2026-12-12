@@ -40,6 +40,7 @@
       <nav class="tabs">
         <button type="button" class="tab active" data-tab="plan">Belegungsplan</button>
         <button type="button" class="tab" data-tab="list">Alle Buchungen</button>
+        <button type="button" class="tab" data-tab="scan">Scanner</button>
         <button type="button" class="tab" data-tab="kitchen">Küche</button>
         <button type="button" class="tab" data-tab="stats">Auswertung</button>
         <button type="button" class="tab" data-tab="menu">Speisekarte <i class="dirty-dot" id="tab-menu-dirty" hidden title="Ungespeicherte Änderungen"></i></button>
@@ -85,6 +86,25 @@
             </table>
           </div>
           <p class="muted small" id="l-count"></p>
+        </div>
+      </div>
+
+      <!-- Scanner: Buchungscode per Kamera lesen (scan-admin.js); admin.html?view=scan zeigt nur diesen Reiter -->
+      <div class="tab-panel" id="tab-scan" hidden>
+        <div class="scan-wrap">
+          <section class="card scan-cam">
+            <div class="scan-video"><video id="sc-video" playsinline muted></video><div class="scan-frame" aria-hidden="true"></div></div>
+            <p class="muted small" id="sc-status" role="status"></p>
+            <div class="scan-tools">
+              <select id="sc-camera" aria-label="Kamera" hidden></select>
+              <button type="button" class="btn ghost" id="sc-toggle">Kamera aus</button>
+            </div>
+            <form id="sc-manual" class="scan-manual">
+              <label class="grow">Code von Hand<input name="code" placeholder="TT-…" autocomplete="off" autocapitalize="characters"></label>
+              <button class="btn ghost">Prüfen</button>
+            </form>
+          </section>
+          <section class="card scan-result" id="sc-result" aria-live="polite"><p class="muted">Noch nichts gescannt.</p></section>
         </div>
       </div>
 

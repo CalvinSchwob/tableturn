@@ -53,6 +53,7 @@ export const ROLE_TEMPLATES = [
 /** Reiter des Admin-Tools → nötige Rechte (eines genügt). */
 export const TAB_PERMISSIONS = {
   plan: ['bookings.view'],
+  scan: ['bookings.view'],
   list: ['bookings.view'],
   kitchen: ['kitchen.view'],
   stats: ['stats.view'],

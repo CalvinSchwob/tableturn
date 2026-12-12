@@ -226,7 +226,14 @@ async function sendWallet(res, kind, q) {
   const info = { restaurant: config.restaurant, contact: config.settings.contact, color: colors.header, textColor: colors.headerText };
   const b = found.data.booking;
   if (kind === 'google') {
-    res.writeHead(302, { Location: wallet.googleSaveUrl(b, info), 'Cache-Control': 'no-store' });
+    let url;
+    try {
+      url = await wallet.googleSaveUrl(b, info);
+    } catch (err) {
+      console.error(err.message); // z. B. Dienstkonto in der Wallet Console nicht freigegeben
+      return text(502, `Der Pass konnte nicht an Google Wallet übergeben werden. ${err.message}`);
+    }
+    res.writeHead(302, { Location: url, 'Cache-Control': 'no-store' });
     return res.end();
   }
   res.writeHead(200, {

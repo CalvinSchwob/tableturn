@@ -8,6 +8,7 @@ import { createDatabasePanel } from './database-admin.js';
 import { createMetrics } from './metrics-admin.js';
 import { createTeamEditor } from './team-admin.js';
 import { createLog } from './log-admin.js';
+import { createScanner } from './scan-admin.js';
 import { TAB_PERMISSIONS } from './permissions.js';
 import { dayHours, rangesLabel } from './settings.js';
 import { formatPrice, orderCount, orderSummary, orderListHtml, orderBreakdown, offerStatus } from './menu.js';
@@ -125,7 +126,8 @@ async function enterApp() {
   $('#logout').hidden = false;
   await loadTables();
   // Nur Reiter zeigen, für die das Konto Rechte hat
-  for (const b of document.querySelectorAll('.tab')) b.hidden = !tabAllowed(b.dataset.tab);
+  for (const b of document.querySelectorAll('.tab')) b.hidden = !tabAllowed(b.dataset.tab) || (SCAN_ONLY && b.dataset.tab !== 'scan');
+  $('.tabs').hidden = SCAN_ONLY;
   const first = [...document.querySelectorAll('.tab')].find((b) => !b.hidden)?.dataset.tab;
   $('#no-access').hidden = !!first;
   $('#new-booking').hidden = !can('bookings.edit');
@@ -133,12 +135,13 @@ async function enterApp() {
     for (const p of document.querySelectorAll('.tab-panel')) p.hidden = true;
     return;
   }
-  await switchTab(tabAllowed(S.tab) ? S.tab : first);
+  await switchTab(SCAN_ONLY ? first : tabAllowed(S.tab) ? S.tab : first);
 }
 
 // ------------------------------------------------------------ Tabs
 
 async function switchTab(tab) {
+  if (tab !== 'scan') scanner?.stop(); // Kamera nur im Reiter Scanner
   S.tab = tab;
   for (const b of document.querySelectorAll('.tab')) b.classList.toggle('active', b.dataset.tab === tab);
   for (const p of document.querySelectorAll('.tab-panel')) p.hidden = p.id !== `tab-${tab}`;
@@ -158,6 +161,7 @@ async function reloadCurrent() {
     await Promise.all([can('settings.edit') && settingsEditor.load(), can('database.manage') && dbPanel.load()]);
   } else if (S.tab === 'team') await team.load();
   else if (S.tab === 'log') await log.load();
+  else if (S.tab === 'scan') await scanner.load();
   else if (S.tab === 'stats') await metrics.load();
   else await editor.load();
 }
@@ -285,6 +289,9 @@ let kitchen;
 let metrics;
 let team; // Mitarbeiter und Rollen (team-admin.js)
 let log; // Protokoll (log-admin.js)
+let scanner; // Scanner für Buchungscodes (scan-admin.js)
+// admin.html?view=scan: nur der Scanner, z. B. für ein Gerät am Einlass
+const SCAN_ONLY = new URLSearchParams(location.search).get('view') === 'scan';
 
 // ------------------------------------------------------------ Buchung bearbeiten
 
@@ -702,6 +709,7 @@ async function init() {
   });
   team = createTeamEditor({ call, toast, me: () => S.me });
   log = createLog({ call, toast });
+  scanner = createScanner({ call, tables: () => S.tables });
   bindEvents();
 
   if (S.token) {
