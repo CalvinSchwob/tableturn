@@ -5,7 +5,7 @@
 
 import { formatDateLong } from './util.js';
 import { formatPrice } from './menu.js';
-import { code128 } from './barcode.js';
+import { qrMatrix } from './qr.js';
 
 const stamp = (date, time) => `${date.replace(/-/g, '')}T${time.replace(':', '')}00`;
 const orderText = (o) => (o?.items || []).map((i) => `${i.qty}× ${i.name}`).join(', ');
@@ -187,12 +187,11 @@ export function pdfFor(b, info) {
   // Buchungscode groß
   d.text(L, d.y, 'BUCHUNGSCODE', { size: 9, color: '#667085' });
   d.text(L, d.y - 30, b.code, { size: 28, bold: true });
-  // Barcode (Code 128) rechts daneben – zum Scannen am Einlass
-  let bx = R - code128(b.code).reduce((a, w) => a + w, 0) * 1.4;
-  code128(b.code).forEach((w, i) => {
-    if (i % 2 === 0) d.rect(bx, d.y - 38, w * 1.4, 44, '#000000');
-    bx += w * 1.4;
-  });
+  // QR-Code rechts daneben (3 pt je Modul, Ruhezone = weißes Papier) – zum Scannen am Einlass
+  const qr = qrMatrix(b.code);
+  const s = 3;
+  const [qx, qy] = [R - qr.length * s, d.y + 10];
+  qr.forEach((row, y) => row.forEach((dark, x) => dark && d.rect(qx + x * s, qy - (y + 1) * s, s, s, '#000000')));
   d.y -= 70;
   d.line(L, d.y, R);
   d.y -= 28;

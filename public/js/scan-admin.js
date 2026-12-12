@@ -1,8 +1,7 @@
-// Reiter „Scanner“: Buchungscode (Barcode auf Bestätigung, PDF, Wallet) mit der Kamera lesen und die Buchung anzeigen.
-// Erkennung über den BarcodeDetector des Browsers, sonst über barcode.js (z. B. Chrome/Edge unter Windows).
+// Reiter „Scanner“: Buchungscode (QR-Code auf Bestätigung, PDF, Wallet) mit der Kamera lesen und die Buchung anzeigen.
+// Erkennung (QR-Code) über den BarcodeDetector des Browsers, sonst mit jsQR (vendor/, z. B. Chrome/Edge unter Windows).
 import { esc, dateStr, formatDateLong } from './util.js';
 import { orderSummary, formatPrice } from './menu.js';
-import { decodeImage } from './barcode.js';
 
 const $ = (s) => document.querySelector(s);
 const INTERVAL_MS = 120;
@@ -20,7 +19,7 @@ export function createScanner({ call, tables }) {
     if (!('BarcodeDetector' in window)) return null;
     try {
       const formats = await window.BarcodeDetector.getSupportedFormats();
-      return formats.includes('code_128') ? new window.BarcodeDetector({ formats: ['code_128', 'qr_code'] }) : null;
+      return formats.includes('qr_code') ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
     } catch {
       return null;
     }
@@ -47,9 +46,10 @@ export function createScanner({ call, tables }) {
     video.srcObject = C.stream;
     await video.play().catch(() => {});
     C.detector ??= await detector();
+    if (!C.detector && !self.jsQR) await import('./vendor/jsQR.js'); // setzt self.jsQR, wird nur hier geladen
     await fillCameras();
     $('#sc-toggle').textContent = 'Kamera aus';
-    status('Barcode in den Rahmen halten …');
+    status('QR-Code in den Rahmen halten …');
     C.timer = setInterval(tick, INTERVAL_MS);
   }
 
@@ -81,10 +81,12 @@ export function createScanner({ call, tables }) {
       if (C.detector) {
         text = (await C.detector.detect(video))[0]?.rawValue || null;
       } else {
-        // volle Auflösung: schmale Striche gehen beim Verkleinern verloren
-        [canvas.width, canvas.height] = [video.videoWidth, video.videoHeight];
-        ctx.drawImage(video, 0, 0);
-        text = decodeImage(ctx.getImageData(0, 0, canvas.width, canvas.height));
+        // auf höchstens 800 px Breite verkleinert – reicht für QR-Codes und hält jsQR schnell
+        const f = Math.min(1, 800 / video.videoWidth);
+        [canvas.width, canvas.height] = [Math.round(video.videoWidth * f), Math.round(video.videoHeight * f)];
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        text = self.jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' })?.data || null;
       }
       if (text && (text !== C.last || Date.now() - C.lastAt > REPEAT_MS)) {
         C.last = text;

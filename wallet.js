@@ -144,7 +144,7 @@ function applePassJson(b, info, cfg) {
     labelColor: rgbCss(info.textColor),
     relevantDate: at(b.date, b.start).toISOString(), // Pass erscheint rechtzeitig auf dem Sperrbildschirm
     expirationDate: at(b.date, b.end).toISOString(),
-    barcodes: [{ format: 'PKBarcodeFormatCode128', message: b.code, messageEncoding: 'iso-8859-1', altText: b.code }],
+    barcodes: [{ format: 'PKBarcodeFormatQR', message: b.code, messageEncoding: 'iso-8859-1', altText: b.code }],
     eventTicket: {
       primaryFields: [{ key: 'time', label: dateLabel(b.date), value: `${b.start} – ${b.end}` }],
       secondaryFields: [
@@ -236,7 +236,7 @@ exports.googleSaveUrl = async (b, info) => {
     header: de(`${dateLabel(b.date)}, ${b.start} Uhr`),
     subheader: de('Tischreservierung'),
     hexBackgroundColor: info.color,
-    barcode: { type: 'CODE_128', value: b.code, alternateText: b.code },
+    barcode: { type: 'QR_CODE', value: b.code, alternateText: b.code },
     textModulesData: [
       { id: 'table', header: 'Tisch', body: `${b.tableName} · ${b.guests} Pers.` },
       { id: 'guest', header: 'Gast', body: `${b.firstName} ${b.lastName}` },
